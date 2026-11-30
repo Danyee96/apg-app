@@ -56,32 +56,45 @@ def check(base,database,password):
  negative_clear={'request_key':str(uuid.uuid4()),'period_id':admin_view['period']['id'],'version':admin_view['version'],'notes':'Reimbursed operator'};assert admin.call('clear_operator_receivable',negative_clear,status=201)['amount']==-10000
  # Admin's own collections do not become an operator's custody receivable.
  before=db.execute("SELECT COUNT(*) FROM operator_cash_entries WHERE kind='collection'").fetchone()[0];collect(admin,'DAILY-ADMIN',100,0,0);assert db.execute("SELECT COUNT(*) FROM operator_cash_entries WHERE kind='collection'").fetchone()[0]==before
- # Admin can record an expense for a chosen munshi, retaining the real actor.
+ # Only the munshi records expenses in their ledger; the super admin corrects them.
  target=admin.call('daily_expense',params={'operator_id':ids[1]});assert target['expense_accounts'] and target['cash_accounts']
  admin_expense={**expense(target,'25'),'operator_id':ids[1]}
- added=admin.call('save_daily_expense',admin_expense,status=201);assert admin.call('save_daily_expense',admin_expense,status=201)['replayed']
+ admin.call('save_daily_expense',admin_expense,status=403)
+ munshi_expense=expense(target,'25')
+ added=other.call('save_daily_expense',munshi_expense,status=201);assert other.call('save_daily_expense',munshi_expense,status=201)['replayed']
  updated=other.call('daily_expense');assert updated['totals']['balance']==27500
- detail=admin.call('daily_expense_entry',params={'id':added['id']})['entry'];assert detail['actor_name']=='integration-review' and detail['operator_id']==ids[1]
- other.call('save_daily_expense',admin_expense,status=409)
- admin.call('save_daily_expense',expense(updated,'5'),status=422)
+ detail=admin.call('daily_expense_entry',params={'id':added['id']})['entry'];assert detail['actor_name']=='daily-ops-1' and detail['operator_id']==ids[1] and detail['can_edit']
+ admin.call('save_daily_expense',expense(updated,'5'),status=403)
  cash_before_edit=admin.call('ledger',params={'account_id':cash})['closing'];correction={'id':added['id'],'request_key':str(uuid.uuid4()),'amount':'30','dated':today,'title':'Corrected fuel and office run','notes':'Corrected test amount','cash_account_id':cash,'expense_account_id':'5-501-OPS','reason':'Correcting the recorded amount'}
  other.call('edit_daily_expense',correction,status=403);edited=admin.call('edit_daily_expense',correction,status=201);assert not edited['replayed'] and edited['balance']==27000
  assert admin.call('edit_daily_expense',correction,status=201)['replayed'];updated=other.call('daily_expense');assert updated['totals']['balance']==27000
  corrected_detail=admin.call('daily_expense_entry',params={'id':added['id']})['entry'];assert corrected_detail['amount']==3000 and corrected_detail['title']=='Corrected fuel and office run' and corrected_detail['correction_reason']=='Correcting the recorded amount'
  assert admin.call('ledger',params={'account_id':cash})['closing']==cash_before_edit-500
- assert db.execute('SELECT COUNT(*) FROM operator_cash_entry_edits WHERE entry_id=?',(added['id'],)).fetchone()[0]==1
+ reduced={**correction,'request_key':str(uuid.uuid4()),'amount':'20','title':'Reduced fuel and office run','reason':'Reducing the recorded amount'}
+ reduced_result=admin.call('edit_daily_expense',reduced,status=201);assert reduced_result['balance']==28000
+ reduced_detail=admin.call('daily_expense_entry',params={'id':added['id']})['entry'];assert reduced_detail['amount']==2000 and reduced_detail['title']=='Reduced fuel and office run'
+ assert admin.call('ledger',params={'account_id':cash})['closing']==cash_before_edit+500
+ assert db.execute('SELECT COUNT(*) FROM operator_cash_entry_edits WHERE entry_id=?',(added['id'],)).fetchone()[0]==2
  assert not db.execute('SELECT voucher_id FROM voucher_lines GROUP BY voucher_id HAVING SUM(debit)<>SUM(credit)').fetchall()
  # Manual receipts add cash without pretending to be a delivery or changing customers.
  current=other.call('daily_expense');cash_before=admin.call('ledger',params={'account_id':cash})['closing'];customer_before=admin.call('ledger',params={'account_id':customer})['closing']
  manual={**expense(current,'425'),'operator_id':ids[1],'title':'Cash from office owner'}
  r=other.call('save_daily_cash_received',manual,status=201);assert other.call('save_daily_cash_received',manual,status=201)['replayed']
  manual_detail=other.call('daily_expense_entry',params={'id':r['id']})['entry'];assert manual_detail['kind']=='collection' and manual_detail['receipt_id'] is None and manual_detail['voucher_id']
- assert other.call('daily_expense')['totals']['balance']==69500
+ assert other.call('daily_expense')['totals']['balance']==70500
  assert admin.call('ledger',params={'account_id':cash})['closing']==cash_before+42500
  assert admin.call('ledger',params={'account_id':customer})['closing']==customer_before
  ops.call('save_daily_cash_received',manual,status=403)
  other.call('save_daily_cash_received',{**manual,'request_key':str(uuid.uuid4()),'id':r['id']},status=403)
  other.call('save_daily_cash_received',{**manual,'request_key':str(uuid.uuid4()),'amount':'0'},status=422)
+ # Legacy super-admin expenses are backfilled to the admin view, not Munshi totals.
+ legacy_period=other.call('daily_expense')['period'];legacy_totals=other.call('daily_expense')['totals']
+ legacy_voucher=admin.call('save_voucher',{'kind':'PV','dated':today,'memo':'Legacy admin expense fixture','lines':[{'account_id':'5-501-OPS','debit':'7.00'},{'account_id':cash,'credit':'7.00'}]},status=201)
+ admin_id=db.execute("SELECT id FROM users WHERE username='integration-review'").fetchone()[0]
+ db.execute("INSERT INTO operator_cash_entries(period_id,operator_id,kind,dated,amount,title,notes,cash_account_id,expense_account_id,voucher_id,actor_id,actor_name) VALUES(?,?,'expense',?,700,'Legacy super admin expense','Migration fixture',?,'5-501-OPS',?,?,?)",(legacy_period['id'],ids[1],today,cash,legacy_voucher['id'],admin_id,'integration-review'));db.execute("UPDATE meta SET value='1' WHERE key='admin_expenses_version'");db.commit()
+ migrated=admin.call('admin_expenses',params={'search':'Legacy super admin expense'});assert migrated['amount']==700 and migrated['total']==1
+ after_migration=other.call('daily_expense');assert after_migration['totals']==legacy_totals and not any(row['title']=='Legacy super admin expense' for row in after_migration['rows'])
+ assert not admin.call('daily_expense_entry',params={'id':db.execute("SELECT id FROM operator_cash_entries WHERE title='Legacy super admin expense'").fetchone()[0]})['entry']['can_edit']
  admin.call('save_user',{'username':'daily-viewer','full_name':'Daily viewer','role':'viewer','active':1,'permissions':['deliveries.view'],'password':'Daily-viewer-2026'},status=201);viewer=Client();viewer.call('login',{'username':'daily-viewer','password':'Daily-viewer-2026'});viewer.call('daily_expense',status=403);viewer.call('save_daily_expense',out,status=403);viewer.call('save_daily_cash_received',out,status=403)
  try:db.execute('UPDATE operator_cash_entries SET amount=1 WHERE id=?',(saved['id'],));raise AssertionError('Entry must be immutable')
  except sqlite3.IntegrityError:db.rollback()

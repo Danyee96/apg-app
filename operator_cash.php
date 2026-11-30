@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function migrate_operator_cash(): void {
- if(one("SELECT value FROM meta WHERE key='operator_cash_version'")){migrate_admin_expenses();migrate_operator_cash_edits();return;}
+ if(one("SELECT value FROM meta WHERE key='operator_cash_version'")){migrate_operator_cash_edits();migrate_admin_expenses();return;}
  transaction(function(){
   if(one("SELECT value FROM meta WHERE key='operator_cash_version'"))return;
   run('CREATE TABLE operator_cash_periods(id INTEGER PRIMARY KEY AUTOINCREMENT,operator_id INTEGER NOT NULL REFERENCES users(id),opened_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,closed_at TEXT,closed_by INTEGER REFERENCES users(id),settlement_amount INTEGER,settlement_note TEXT NOT NULL DEFAULT \'\',close_request_key TEXT UNIQUE,close_request_hash TEXT)');
@@ -18,8 +18,8 @@ function migrate_operator_cash(): void {
   run("INSERT INTO meta(key,value) VALUES('operator_cash_version','1')");
   audit('enabled new collections only','operator_cash','1');
  });
- migrate_admin_expenses();
  migrate_operator_cash_edits();
+ migrate_admin_expenses();
 }
 function migrate_operator_cash_edits(): void {
  if(one("SELECT value FROM meta WHERE key='operator_cash_edits_version'"))return;
@@ -32,8 +32,13 @@ function migrate_operator_cash_edits(): void {
  });
 }
 function migrate_admin_expenses(): void {
- if(one("SELECT value FROM meta WHERE key='admin_expenses_version'"))return;
- transaction(function(){run('CREATE TABLE IF NOT EXISTS admin_expenses(id INTEGER PRIMARY KEY AUTOINCREMENT,request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,actor_id INTEGER NOT NULL REFERENCES users(id),dated TEXT NOT NULL,title TEXT NOT NULL,notes TEXT NOT NULL DEFAULT \'\',amount INTEGER NOT NULL CHECK(amount>0),cash_account_id TEXT NOT NULL REFERENCES accounts(id),expense_account_id TEXT NOT NULL REFERENCES accounts(id),voucher_id INTEGER NOT NULL UNIQUE REFERENCES vouchers(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');run('CREATE INDEX IF NOT EXISTS idx_admin_expenses_date ON admin_expenses(dated,id)');run("INSERT OR IGNORE INTO meta(key,value) VALUES('admin_expenses_version','1')");});
+ if((one("SELECT value FROM meta WHERE key='admin_expenses_version'")['value']??null)==='2')return;
+ transaction(function(){
+  run('CREATE TABLE IF NOT EXISTS admin_expenses(id INTEGER PRIMARY KEY AUTOINCREMENT,request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,actor_id INTEGER NOT NULL REFERENCES users(id),dated TEXT NOT NULL,title TEXT NOT NULL,notes TEXT NOT NULL DEFAULT \'\',amount INTEGER NOT NULL CHECK(amount>0),cash_account_id TEXT NOT NULL REFERENCES accounts(id),expense_account_id TEXT NOT NULL REFERENCES accounts(id),voucher_id INTEGER NOT NULL UNIQUE REFERENCES vouchers(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+  run('CREATE INDEX IF NOT EXISTS idx_admin_expenses_date ON admin_expenses(dated,id)');
+  run("INSERT OR IGNORE INTO admin_expenses(request_key,request_hash,actor_id,dated,title,notes,amount,cash_account_id,expense_account_id,voucher_id) SELECT 'operator-entry-'||e.id,lower(hex(randomblob(32))),e.actor_id,COALESCE(x.dated,e.dated),COALESCE(x.title,e.title),COALESCE(x.notes,e.notes),COALESCE(x.amount,e.amount),COALESCE(x.cash_account_id,e.cash_account_id),COALESCE(x.expense_account_id,e.expense_account_id),COALESCE(x.replacement_voucher_id,e.voucher_id) FROM operator_cash_entries e JOIN users u ON u.id=e.actor_id LEFT JOIN operator_cash_entry_edits x ON x.id=(SELECT id FROM operator_cash_entry_edits WHERE entry_id=e.id ORDER BY id DESC LIMIT 1) WHERE e.kind='expense' AND e.expense_account_id IS NOT NULL AND u.role='super_admin'");
+  run("INSERT INTO meta(key,value) VALUES('admin_expenses_version','2') ON CONFLICT(key) DO UPDATE SET value='2'");
+ });
 }
 function admin_expenses_list(array $p): array {
  $args=[];$where=' WHERE 1=1';$search=text($p,'search',120);if($search!==''){$pattern='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$search).'%';$where.=" AND (e.title LIKE ? ESCAPE '\\' OR e.notes LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR x.name LIKE ? ESCAPE '\\')";array_push($args,$pattern,$pattern,$pattern,$pattern);}
@@ -115,6 +120,9 @@ function labour_clearance_save(array $p,array $user): array {
  });
 }
 function operator_cash_allowed(array $user): bool {return in_array($user['role'],['super_admin','operations'],true);}
+function operator_cash_entry_visible_sql(string $entry='e'): string {
+ return "(($entry.actor_id=$entry.operator_id AND EXISTS(SELECT 1 FROM users owner WHERE owner.id=$entry.operator_id AND owner.role='operations')) OR ($entry.title LIKE 'Bilty receipt correction · %' AND EXISTS(SELECT 1 FROM wasooli_receipts wr JOIN wasooli_collections wc ON wc.id=wr.collection_id WHERE wr.receipt_id=$entry.receipt_id AND wc.operator_id=$entry.operator_id)))";
+}
 function operator_cash_owner(array $user,array $p): ?array {
  $requested=(int)($p['operator_id']??0);
  if($user['role']==='operations'){
@@ -134,7 +142,8 @@ function operator_cash_totals(?array $period): array {
  if(!$period)return ['received'=>0,'expenses'=>0,'balance'=>0,'count'=>0,'last_id'=>0];
  $amount=operator_cash_effective_amount_sql('e');
  $visible="COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0";
- $totals=one("SELECT COALESCE(SUM(CASE WHEN e.kind='collection' THEN $amount ELSE 0 END),0) received,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $amount ELSE 0 END),0) expenses,COUNT(*) count,COALESCE(MAX(e.id),0) last_id FROM operator_cash_entries e WHERE e.period_id=? AND $visible",[$period['id']]);
+ $owned=operator_cash_entry_visible_sql('e');
+ $totals=one("SELECT COALESCE(SUM(CASE WHEN e.kind='collection' THEN $amount ELSE 0 END),0) received,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $amount ELSE 0 END),0) expenses,COUNT(*) count,COALESCE(MAX(e.id),0) last_id FROM operator_cash_entries e WHERE e.period_id=? AND $visible AND $owned",[$period['id']]);
  $totals['balance']=(int)$totals['received']-(int)$totals['expenses'];return $totals;
 }
 function operator_cash_token(int $operator): string {
@@ -148,7 +157,8 @@ function operator_cash_prepaid_service_sql(string $entryAlias='e'): string {
 }
 function operator_cash_effective_amount_sql(string $entryAlias='e'): string {
  $adjusted="COALESCE((SELECT CASE WHEN x.excluded=1 THEN 0 ELSE x.amount END FROM operator_cash_entry_edits x WHERE x.entry_id=$entryAlias.id ORDER BY x.id DESC LIMIT 1),$entryAlias.amount)";
- return "($adjusted-CASE WHEN $entryAlias.kind='collection' THEN ".operator_cash_prepaid_service_sql($entryAlias)." ELSE 0 END)";
+ $wasooli="(SELECT ce.amount FROM wasooli_collections wc JOIN wasooli_collection_edits ce ON ce.collection_id=wc.id WHERE wc.operator_entry_id=$entryAlias.id ORDER BY ce.id DESC LIMIT 1)";
+ return "(COALESCE($wasooli,$adjusted)-CASE WHEN $entryAlias.kind='collection' THEN ".operator_cash_prepaid_service_sql($entryAlias)." ELSE 0 END)";
 }
 function operator_cash_prepaid_service_amount(int $receipt): int {
  return (int)(one("SELECT COALESCE(SUM(MIN(rl.service_received,MAX(0,b.service_advance-COALESCE((SELECT SUM(previous.service_received) FROM delivery_cash_receipt_lines previous WHERE previous.delivery_item_id=rl.delivery_item_id AND previous.receipt_id<rl.receipt_id),0)-COALESCE((SELECT SUM(refund.amount) FROM delivery_service_refunds refund WHERE refund.delivery_item_id=rl.delivery_item_id AND refund.receipt_id<rl.receipt_id),0)))),0) amount FROM delivery_cash_receipt_lines rl JOIN delivery_cash_lines b ON b.delivery_item_id=rl.delivery_item_id WHERE rl.receipt_id=? AND rl.service_received>0",[$receipt])['amount']??0);
@@ -166,7 +176,7 @@ function operator_cash_record_receipt(int $receipt,array $actor): void {
  audit('automatic delivery collection','operator_cash',$receipt);
 }
 function operator_cash_expense(array $p,array $user): array {
- if(!operator_cash_allowed($user))throw new RuntimeException('You cannot record ledger expenses.',403);
+ if($user['role']!=='operations')throw new RuntimeException('Record Munshi expenses from the Munshi account. Use admin expenses for super-admin spending.',403);
  $owner=operator_cash_owner($user,$p);if(!$owner)throw new InvalidArgumentException('Choose a munshi.');
  if(!empty($p['id'])||isset($p['receipt_id']))throw new RuntimeException('Saved ledger entries cannot be edited.',403);if(isset($p['kind'])&&$p['kind']!=='expense')throw new InvalidArgumentException('Incoming cash is recorded automatically from deliveries.');
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid expense request key.');$hash=shipment_version($p);
@@ -188,7 +198,7 @@ function operator_cash_expense(array $p,array $user): array {
  });
 }
 function operator_cash_manual_receipt(array $p,array $user): array {
- if(!operator_cash_allowed($user))throw new RuntimeException('You cannot record cash receipts.',403);
+ if($user['role']!=='operations')throw new RuntimeException('Record other cash received from the Munshi account.',403);
  $owner=operator_cash_owner($user,$p);if(!$owner)throw new InvalidArgumentException('Choose a munshi.');
  if(!empty($p['id'])||isset($p['receipt_id']))throw new RuntimeException('Saved ledger entries cannot be edited.',403);if(isset($p['kind'])&&$p['kind']!=='collection')throw new InvalidArgumentException('Choose manual cash received.');
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid cash receipt request key.');$hash=shipment_version($p);
@@ -230,7 +240,7 @@ function operator_cash_entries_cte(): string {
   UNION SELECT current_receipt,source_request_key,source_delivery_id FROM batches WHERE current_receipt IS NOT NULL
  ), grouped AS (
   SELECT MAX(e.id) anchor_id,SUM(".operator_cash_effective_amount_sql('e').") group_amount,MAX(m.source_delivery_id) source_delivery_id,MAX(m.source_request_key) source_request_key,COUNT(*) member_count
-  FROM operator_cash_entries e LEFT JOIN receipt_batches m ON m.receipt_id=e.receipt_id WHERE e.period_id=? AND COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0
+  FROM operator_cash_entries e LEFT JOIN receipt_batches m ON m.receipt_id=e.receipt_id WHERE e.period_id=? AND COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0 AND ".operator_cash_entry_visible_sql('e')."
   GROUP BY CASE WHEN m.source_request_key IS NULL THEN 'entry:'||e.id ELSE 'batch:'||m.source_request_key END
  ), entries AS (
   SELECT e.id,e.period_id,e.operator_id,e.kind,COALESCE((SELECT x.dated FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.dated) dated,e.created_at,g.group_amount amount,
@@ -238,6 +248,9 @@ function operator_cash_entries_cte(): string {
     WHEN EXISTS(SELECT 1 FROM wasooli_collections w WHERE w.operator_entry_id=e.id) THEN 'Daily Wasooli · '||COALESCE((SELECT CASE WHEN COUNT(DISTINCT b.account_id)>1 THEN 'Multiple customers' ELSE MAX(a.name) END FROM wasooli_collections w JOIN wasooli_receipts wr ON wr.collection_id=w.id JOIN delivery_cash_receipt_lines l ON l.receipt_id=wr.receipt_id AND (l.bilty_received<>0 OR l.service_received<>0) JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id JOIN accounts a ON a.id=b.account_id WHERE w.operator_entry_id=e.id),'Customer')
     ELSE COALESCE((SELECT x.title FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.title) END title,
    COALESCE((SELECT x.notes FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.notes) notes,COALESCE((SELECT x.cash_account_id FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.cash_account_id) cash_account_id,COALESCE((SELECT x.expense_account_id FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.expense_account_id) expense_account_id,e.receipt_id,COALESCE((SELECT x.replacement_voucher_id FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.voucher_id) voucher_id,e.actor_id,e.actor_name,u.role actor_role,e.request_key,e.request_hash,
+   COALESCE((SELECT SUM(wd.amount) FROM wasooli_discounts wd JOIN wasooli_collections wc ON wc.id=wd.collection_id WHERE wc.operator_entry_id=e.id),0) bilty_discount,
+   COALESCE((SELECT SUM(wd.amount) FROM wasooli_service_discounts wd JOIN wasooli_collections wc ON wc.id=wd.collection_id WHERE wc.operator_entry_id=e.id AND wd.category='loading'),0) loading_discount,
+   COALESCE((SELECT SUM(wd.amount) FROM wasooli_service_discounts wd JOIN wasooli_collections wc ON wc.id=wd.collection_id WHERE wc.operator_entry_id=e.id AND wd.category='suzuki'),0) suzuki_discount,
    g.source_delivery_id,g.source_request_key,g.member_count,
    SUM(CASE WHEN e.kind='collection' THEN g.group_amount ELSE -g.group_amount END) OVER(ORDER BY e.id ROWS UNBOUNDED PRECEDING) running_balance
   FROM grouped g JOIN operator_cash_entries e ON e.id=g.anchor_id LEFT JOIN deliveries d ON d.id=g.source_delivery_id JOIN users u ON u.id=e.actor_id
@@ -245,7 +258,7 @@ function operator_cash_entries_cte(): string {
 }
 function operator_cash_ledger(array $p,array $user): array {
  $amount=operator_cash_effective_amount_sql('e');
- $operators=$user['role']==='super_admin'?query("SELECT u.id,u.username,u.full_name,u.active,u.role,COALESCE(t.balance,0) balance FROM users u LEFT JOIN (SELECT p.operator_id,SUM(CASE WHEN e.kind='collection' THEN $amount ELSE -$amount END) balance FROM operator_cash_periods p LEFT JOIN operator_cash_entries e ON e.period_id=p.id WHERE p.closed_at IS NULL GROUP BY p.operator_id) t ON t.operator_id=u.id WHERE u.role='operations' OR EXISTS(SELECT 1 FROM operator_cash_periods p WHERE p.operator_id=u.id) ORDER BY balance DESC,u.full_name,u.username"):[];
+ $operators=$user['role']==='super_admin'?query("SELECT u.id,u.username,u.full_name,u.active,u.role,COALESCE(t.balance,0) balance FROM users u LEFT JOIN (SELECT p.operator_id,SUM(CASE WHEN e.kind='collection' THEN $amount ELSE -$amount END) balance FROM operator_cash_periods p LEFT JOIN operator_cash_entries e ON e.period_id=p.id AND ".operator_cash_entry_visible_sql('e')." AND COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0 WHERE p.closed_at IS NULL GROUP BY p.operator_id) t ON t.operator_id=u.id WHERE u.role='operations' OR EXISTS(SELECT 1 FROM operator_cash_periods p WHERE p.operator_id=u.id) ORDER BY balance DESC,u.full_name,u.username"):[];
  $owner=operator_cash_owner($user,$p);if(!$owner&&$operators)$owner=one('SELECT * FROM users WHERE id=?',[$operators[0]['id']]);
  $result=['operators'=>$operators,'operator'=>$owner?['id'=>$owner['id'],'username'=>$owner['username'],'full_name'=>$owner['full_name'],'active'=>$owner['active']]:null,'enabled_at'=>one("SELECT value FROM meta WHERE key='operator_cash_enabled_at'")['value'],'all_receivable'=>array_sum(array_map(fn($row)=>max(0,(int)$row['balance']),$operators)),'period'=>null,'totals'=>operator_cash_totals(null),'rows'=>[],'total'=>0,'page'=>0,'page_size'=>30,'history'=>['rows'=>[],'total'=>0,'page'=>0,'page_size'=>15],'cash_accounts'=>[],'expense_accounts'=>[]];
  if(!$owner)return $result;
@@ -253,9 +266,9 @@ function operator_cash_ledger(array $p,array $user): array {
  $result['period_token']=operator_cash_token($operator);$result['period']=$period;$result['totals']=operator_cash_totals($period);$result['version']=$period?operator_cash_version($period):null;
  if($period){$args=[(int)$period['id'],(int)$period['id']];$where=' WHERE 1=1';$where.=rangeWhere('dated',$args);$search=text($p,'search',250);if($search!==''){$where.=" AND (title LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')";$pattern='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$search).'%';$args[]=$pattern;$args[]=$pattern;}$kind=text($p,'kind',20);if(in_array($kind,['collection','expense'],true)){$where.=' AND kind=?';$args[]=$kind;}
   $base=operator_cash_entries_cte();$filtered=one($base."SELECT COUNT(*) count,COALESCE(SUM(CASE WHEN kind='collection' THEN amount ELSE 0 END),0) received,COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0) expenses FROM entries".$where,$args);$page=max(0,min(max(0,(int)ceil($filtered['count']/30)-1),(int)($p['page']??0)));
-  $result['rows']=query($base.'SELECT entries.*,(SELECT name FROM accounts a WHERE a.id=entries.cash_account_id) cash_account FROM entries'.$where.' ORDER BY id DESC LIMIT 30 OFFSET '.($page*30),$args);foreach($result['rows'] as &$row){$row['can_edit']=$user['role']==='super_admin'&&$row['kind']==='expense'&&$row['receipt_id']===null&&$row['expense_account_id']!==null&&empty($period['closed_at']);$row['admin_refund']=$row['kind']==='expense'&&$row['receipt_id']!==null&&str_starts_with($row['title'],'Advance refund · ')&&$row['actor_role']==='super_admin';}unset($row);$result['total']=(int)$filtered['count'];$result['filtered_totals']=$filtered;$result['page']=$page;
+  $result['rows']=query($base.'SELECT entries.*,(SELECT name FROM accounts a WHERE a.id=entries.cash_account_id) cash_account FROM entries'.$where.' ORDER BY id DESC LIMIT 30 OFFSET '.($page*30),$args);foreach($result['rows'] as &$row){$row['can_edit']=$user['role']==='super_admin'&&$row['kind']==='expense'&&$row['actor_role']==='operations'&&(int)$row['actor_id']===(int)$row['operator_id']&&$row['receipt_id']===null&&$row['expense_account_id']!==null&&empty($period['closed_at']);$row['admin_refund']=$row['kind']==='expense'&&$row['receipt_id']!==null&&str_starts_with($row['title'],'Advance refund · ')&&$row['actor_role']==='super_admin';}unset($row);$result['total']=(int)$filtered['count'];$result['filtered_totals']=$filtered;$result['page']=$page;
  }
- $count=(int)one('SELECT COUNT(*) n FROM operator_cash_periods WHERE operator_id=? AND closed_at IS NOT NULL',[$operator])['n'];$hp=max(0,min(max(0,(int)ceil($count/15)-1),(int)($p['history_page']??0)));$result['history']=['rows'=>query('SELECT p.*,u.full_name cleared_by_name,(SELECT COUNT(*) FROM operator_cash_entries e WHERE e.period_id=p.id) entries FROM operator_cash_periods p LEFT JOIN users u ON u.id=p.closed_by WHERE p.operator_id=? AND p.closed_at IS NOT NULL ORDER BY p.id DESC LIMIT 15 OFFSET '.($hp*15),[$operator]),'total'=>$count,'page'=>$hp,'page_size'=>15];
+ $count=(int)one('SELECT COUNT(*) n FROM operator_cash_periods WHERE operator_id=? AND closed_at IS NOT NULL',[$operator])['n'];$hp=max(0,min(max(0,(int)ceil($count/15)-1),(int)($p['history_page']??0)));$result['history']=['rows'=>query("SELECT p.*,u.full_name cleared_by_name,(SELECT COUNT(*) FROM operator_cash_entries e WHERE e.period_id=p.id AND ".operator_cash_entry_visible_sql('e')." AND COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0) entries FROM operator_cash_periods p LEFT JOIN users u ON u.id=p.closed_by WHERE p.operator_id=? AND p.closed_at IS NOT NULL ORDER BY p.id DESC LIMIT 15 OFFSET ".($hp*15),[$operator]),'total'=>$count,'page'=>$hp,'page_size'=>15];
  if(operator_cash_allowed($user)){$result['cash_accounts']=query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id");$result['expense_accounts']=query("SELECT id,name FROM accounts WHERE status='A' AND id LIKE '5-%' ORDER BY CASE WHEN id='5-501-OPS' THEN 0 ELSE 1 END,name");}
  return $result;
 }
@@ -263,8 +276,8 @@ function operator_cash_entry(int $id,array $user): array {
  $entry=one("SELECT e.*,a.name cash_account,x.name expense_account,v.reference voucher_reference,u.role actor_role,p.closed_at period_closed,(SELECT id FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) correction_id,(SELECT excluded FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) excluded,(SELECT reason FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) correction_reason,(SELECT amount FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) corrected_amount,(SELECT dated FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) corrected_dated,(SELECT title FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) corrected_title,(SELECT notes FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) corrected_notes,(SELECT cash_account_id FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) corrected_cash_account_id,(SELECT expense_account_id FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) corrected_expense_account_id,(SELECT replacement_voucher_id FROM operator_cash_entry_edits ce WHERE ce.entry_id=e.id ORDER BY ce.id DESC LIMIT 1) corrected_voucher_id FROM operator_cash_entries e JOIN accounts a ON a.id=e.cash_account_id LEFT JOIN accounts x ON x.id=e.expense_account_id LEFT JOIN vouchers v ON v.id=e.voucher_id JOIN users u ON u.id=e.actor_id JOIN operator_cash_periods p ON p.id=e.period_id WHERE e.id=?",[$id]);if(!$entry)throw new InvalidArgumentException('Entry not found.');if($user['role']!=='super_admin'&&(int)$entry['operator_id']!==(int)$user['id'])throw new RuntimeException('This entry is not available to your account.',403);
  if($entry['correction_id']){$entry['amount']=(int)$entry['corrected_amount'];$entry['dated']=$entry['corrected_dated'];$entry['title']=$entry['corrected_title'];$entry['notes']=$entry['corrected_notes'];$entry['cash_account_id']=$entry['corrected_cash_account_id'];$entry['expense_account_id']=$entry['corrected_expense_account_id'];$entry['excluded']=(int)$entry['excluded'];$entry['cash_account']=one('SELECT name FROM accounts WHERE id=?',[$entry['cash_account_id']])['name']??$entry['cash_account'];$entry['expense_account']=one('SELECT name FROM accounts WHERE id=?',[$entry['expense_account_id']])['name']??$entry['expense_account'];$entry['voucher_id']=$entry['corrected_voucher_id']??$entry['voucher_id'];$entry['voucher_reference']=one('SELECT reference FROM vouchers WHERE id=?',[$entry['voucher_id']])['reference']??$entry['voucher_reference'];}
  $entry['admin_refund']=$entry['kind']==='expense'&&$entry['receipt_id']!==null&&str_starts_with($entry['title'],'Advance refund · ')&&$entry['actor_role']==='super_admin';
- $entry['can_edit']=$user['role']==='super_admin'&&$entry['kind']==='expense'&&$entry['receipt_id']===null&&$entry['expense_account_id']!==null&&empty($entry['period_closed']);
- $group=one(operator_cash_entries_cte().'SELECT * FROM entries WHERE id=?',[$entry['period_id'],$entry['period_id'],$id]);if($group){$entry['amount']=$group['amount'];$entry['title']=$group['title'];}
+ $entry['can_edit']=$user['role']==='super_admin'&&$entry['kind']==='expense'&&$entry['actor_role']==='operations'&&(int)$entry['actor_id']===(int)$entry['operator_id']&&$entry['receipt_id']===null&&$entry['expense_account_id']!==null&&empty($entry['period_closed']);
+ $group=one(operator_cash_entries_cte().'SELECT * FROM entries WHERE id=?',[$entry['period_id'],$entry['period_id'],$id]);if($group){$entry['amount']=$group['amount'];$entry['title']=$group['title'];$entry['bilty_discount']=(int)$group['bilty_discount'];$entry['loading_discount']=(int)$group['loading_discount'];$entry['suzuki_discount']=(int)$group['suzuki_discount'];}
  $result=['entry'=>$entry,'items'=>[],'allocations'=>[]];$wasooli=one('SELECT w.*,a.name customer,u.full_name operator_name FROM wasooli_collections w JOIN accounts a ON a.id=w.account_id JOIN users u ON u.id=w.operator_id WHERE w.operator_entry_id=?',[$id]);if($wasooli){$result['allocations']=query('SELECT d.reference delivery_reference,b.bilty,(l.bilty_received+l.service_received) amount,b.account_id,a.name customer FROM wasooli_receipts w JOIN delivery_cash_receipt_lines l ON l.receipt_id=w.receipt_id JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id JOIN accounts a ON a.id=b.account_id JOIN delivery_cash_receipts r ON r.id=w.receipt_id JOIN deliveries d ON d.id=r.delivery_id WHERE w.collection_id=? AND (l.bilty_received<>0 OR l.service_received<>0) ORDER BY r.id,l.delivery_item_id',[$wasooli['id']]);$customers=array_values(array_unique(array_column($result['allocations'],'customer')));if($customers)$wasooli['customer']=implode(', ',$customers);$result['wasooli']=$wasooli;}if($entry['receipt_id']){
   $receiptIds=[(int)$entry['receipt_id']];if(!empty($group['source_request_key'])){$receiptIds=array_map('intval',array_column(query("SELECT e.receipt_id FROM operator_cash_entries e WHERE e.period_id=? AND e.receipt_id IN (SELECT receipt_id FROM delivery_customer_collections WHERE source_request_key=? UNION SELECT json_extract(result_json,'$.cash_id') FROM delivery_unified_requests WHERE request_key=?)",[$entry['period_id'],$group['source_request_key'],$group['source_request_key']]),'receipt_id'));}
   $marks=implode(',',array_fill(0,count($receiptIds),'?'));$result['allocations']=query("SELECT r.id,d.reference delivery_reference,SUM(l.bilty_received+l.service_received) amount FROM delivery_cash_receipts r JOIN deliveries d ON d.id=r.delivery_id JOIN delivery_cash_receipt_lines l ON l.receipt_id=r.id WHERE r.id IN ($marks) GROUP BY r.id ORDER BY r.id",$receiptIds);
@@ -292,6 +305,7 @@ function operator_cash_entry_edit(array $p,array $user): array {
    run('INSERT INTO operator_cash_entry_edits(entry_id,amount,dated,title,notes,cash_account_id,expense_account_id,actor_id,actor_name,reason,excluded,request_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)',[$id,$old['amount'],$old['dated'],$old['title'],$old['notes'],$old['cash_account_id'],$old['expense_account_id'],$user['id'],$user['username'],$reason,$key,$hash]);
    $editId=(int)db()->lastInsertId();audit('removed admin advance refund from Munshi ledger','operator_cash_entry_edit',$editId);return ['id'=>$editId,'replayed'=>false,'excluded'=>true];
   }
+  if($entry['actor_role']!=='operations'||(int)$entry['actor_id']!==(int)$entry['operator_id'])throw new InvalidArgumentException('Only expenses recorded by the Munshi can be corrected in the Munshi ledger.');
   if($entry['receipt_id']!==null||!$entry['expense_account_id'])throw new InvalidArgumentException('Only standalone manual expenses can be edited.');
   if($entry['closed_at'])throw new RuntimeException('Expenses in a cleared period cannot be edited. Correct an open-period expense instead.',409);
   $amount=money($p,'amount');if(!$amount)throw new InvalidArgumentException('Expense amount must be greater than zero.');

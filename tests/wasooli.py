@@ -33,12 +33,26 @@ def check(base,database,password):
  ledger=ops.call('daily_expense');assert ledger['totals']['received']==65000 and ledger['total']==1 and ledger['rows'][0]['amount']==65000
  entry=ops.call('daily_expense_entry',params={'id':ledger['rows'][0]['id']});assert entry['wasooli']['account_id']==customer and sum(x['amount'] for x in entry['allocations'])==65000
  stale={**pay,'request_key':str(uuid.uuid4())};ops.call('wasooli_collect',stale,status=409);assert ops.call('daily_expense')['totals']['received']==65000
- details=admin.call('wasooli_customer',params={'account_id':customer});owner=next(x for x in details['operators'] if x['id']==munshi);pay2={**pay,'request_key':str(uuid.uuid4()),'amount':'200','balance_version':details['balance_version'],'period_token':owner['period_token']};admin.call('wasooli_collect',pay2,status=422);pay2['confirm_credit']=True;result=admin.call('wasooli_collect',pay2,status=201);assert result['credit']==5000 and result['operator_entry_id'] is None
- after=ops.call('wasooli_customer',params={'account_id':customer});assert after['summary']['outstanding']==0 and after['summary']['credit']==5000;assert ops.call('daily_expense')['totals']['received']==65000
+ history=admin.call('wasooli_customer',params={'account_id':customer})['history'];payment=next(row for row in history if row['wasooli_collection_id']==got['id']);assert payment['can_correct'] and payment['amount']==65000
+ correction={'id':got['id'],'request_key':str(uuid.uuid4()),'amount':'850','reason':'Correcting the Wasooli amount'}
+ cash_before=admin.call('ledger',params={'account_id':cash})['closing'];customer_before=admin.call('ledger',params={'account_id':customer})['closing']
+ ops.call('edit_wasooli_collection',correction,status=403);admin.call('edit_wasooli_collection',correction,status=201);assert admin.call('edit_wasooli_collection',correction,status=201)['replayed']
+ ledger=admin.call('daily_expense',params={'operator_id':munshi});assert ledger['totals']['received']==85000 and ledger['totals']['balance']==85000
+ corrected=admin.call('wasooli_customer',params={'account_id':customer});payment=next(row for row in corrected['history'] if row['wasooli_collection_id']==got['id']);assert payment['amount']==85000 and corrected['summary']['outstanding']==0 and corrected['summary']['credit']==5000
+ assert admin.call('ledger',params={'account_id':cash})['closing']==cash_before+20000 and admin.call('ledger',params={'account_id':customer})['closing']==customer_before-20000
+ correction_down={**correction,'request_key':str(uuid.uuid4()),'amount':'600','reason':'Reducing the Wasooli amount'}
+ admin.call('edit_wasooli_collection',correction_down,status=201);ledger=admin.call('daily_expense',params={'operator_id':munshi});assert ledger['totals']['received']==60000
+ corrected=admin.call('wasooli_customer',params={'account_id':customer});payment=next(row for row in corrected['history'] if row['wasooli_collection_id']==got['id']);assert payment['amount']==60000 and corrected['summary']['outstanding']==20000
+ assert admin.call('ledger',params={'account_id':cash})['closing']==cash_before-5000 and admin.call('ledger',params={'account_id':customer})['closing']==customer_before+5000
+ db=sqlite3.connect(database);assert db.execute('SELECT COUNT(*) FROM wasooli_collection_edits WHERE collection_id=?',(got['id'],)).fetchone()[0]==2;assert not db.execute('SELECT voucher_id FROM voucher_lines GROUP BY voucher_id HAVING SUM(debit)<>SUM(credit)').fetchall();db.close()
+ details=admin.call('wasooli_customer',params={'account_id':customer});owner=next(x for x in details['operators'] if x['id']==munshi);pay2={**pay,'request_key':str(uuid.uuid4()),'amount':'200','balance_version':details['balance_version'],'period_token':owner['period_token']};result=admin.call('wasooli_collect',pay2,status=201);assert result['credit']==0 and result['operator_entry_id'] is None
+ after=ops.call('wasooli_customer',params={'account_id':customer});assert after['summary']['outstanding']==0 and after['summary']['credit']==0;assert ops.call('daily_expense')['totals']['received']==60000
+ assert not next(row for row in admin.call('wasooli_customer',params={'account_id':customer})['history'] if row['wasooli_collection_id']==got['id'])['can_correct']
+ admin.call('edit_wasooli_collection',{**correction,'request_key':str(uuid.uuid4()),'amount':'610','reason':'Attempt after a later customer payment'},status=409)
  settled=ops.call('wasooli_customers',params={'search':'Wasooli route customer'});assert settled['total']==0 and not settled['rows']
  period=ops.call('daily_expense');clear={'request_key':str(uuid.uuid4()),'period_id':period['period']['id'],'version':period['version']};admin.call('clear_operator_receivable',clear,status=201)
  stale_period={**pay2,'request_key':str(uuid.uuid4()),'amount':'10','balance_version':after['balance_version']};ops.call('wasooli_collect',stale_period,status=409);assert ops.call('daily_expense')['totals']['received']==0
- closed=admin.call('daily_expense',params={'operator_id':munshi,'period_id':period['period']['id']});assert closed['totals']['received']==65000 and closed['period']['settlement_amount']==65000
+ closed=admin.call('daily_expense',params={'operator_id':munshi,'period_id':period['period']['id']});assert closed['totals']['received']==60000 and closed['period']['settlement_amount']==60000
  # A Wasooli payment split across deliveries can be corrected on one bilty.
  customer=admin.call('save_customer',{'name':'Wasooli correction customer','group_code':'116','area':'Test Market','mobile':'03001234567'})['id']
  correction_old=delivery('WAS-CORRECT-OLD',500);correction_new=delivery('WAS-CORRECT-NEW',300)

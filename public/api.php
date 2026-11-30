@@ -281,7 +281,7 @@ try {
   $legacy=one("SELECT WOPBALDR,WOPBALCR FROM legacy_WORKING WHERE WLCODE||'-'||WMCODE||'-'||WCODE=? ORDER BY ACPCODE DESC LIMIT 1",[$account['id']]);
   $base=$source==='original'?($legacy?(int)round((float)$legacy['WOPBALDR']*100)-(int)round((float)$legacy['WOPBALCR']*100):0):($source==='new'&&$legacy?0:(int)$account['opening_dr']-(int)$account['opening_cr']);
   $opening=$base+(int)$stats['prior_net'];$total=(int)$stats['period_count'];$page=max(0,min(max(0,(int)ceil($total/30)-1),(int)($_GET['page']??0)));
-  $rows=query('WITH entries AS ('.$entries.'), period AS (SELECT * FROM entries WHERE dated>=? AND dated<?), running AS (SELECT *,?+SUM(debit-credit) OVER(ORDER BY dated,source_order,seq,row_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) balance FROM period) SELECT * FROM running ORDER BY dated,source_order,seq,row_id LIMIT 30 OFFSET '.($page*30),[...$ids,$from,$until,$opening]);
+  $rows=query('WITH entries AS ('.$entries.'), period AS (SELECT * FROM entries WHERE dated>=? AND dated<?), running AS (SELECT *,?+SUM(debit-credit) OVER(ORDER BY dated,source_order,seq,row_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) balance FROM period) SELECT * FROM running ORDER BY dated DESC,source_order DESC,seq DESC,row_id DESC LIMIT 30 OFFSET '.($page*30),[...$ids,$from,$until,$opening]);
   // Attach only directly linked details; accounting values and running balance
   // remain the voucher/ledger amounts and are never multiplied by joins.
   foreach($rows as &$row){$row['goods_details']=[];if($row['source']!=='New app')continue;$voucher=one('SELECT voucher_id FROM voucher_lines WHERE id=?',[(int)$row['row_id']]);if(!$voucher)continue;

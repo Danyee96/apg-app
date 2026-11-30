@@ -2,14 +2,35 @@
 declare(strict_types=1);
 
 function migrate_wasooli(): void {
- if(one("SELECT value FROM meta WHERE key='wasooli_version'")){migrate_wasooli_discounts();migrate_wasooli_service_discounts();return;}
+ if(one("SELECT value FROM meta WHERE key='wasooli_version'")){migrate_wasooli_collection_edits();migrate_wasooli_discounts();migrate_wasooli_service_discounts();return;}
  transaction(function(){
   run('CREATE TABLE IF NOT EXISTS wasooli_collections(id INTEGER PRIMARY KEY AUTOINCREMENT,request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,account_id TEXT NOT NULL REFERENCES accounts(id),operator_id INTEGER NOT NULL REFERENCES users(id),actor_id INTEGER NOT NULL REFERENCES users(id),dated TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),cash_account_id TEXT NOT NULL REFERENCES accounts(id),notes TEXT NOT NULL DEFAULT \'\',operator_entry_id INTEGER UNIQUE REFERENCES operator_cash_entries(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
   run('CREATE TABLE IF NOT EXISTS wasooli_receipts(collection_id INTEGER NOT NULL REFERENCES wasooli_collections(id),receipt_id INTEGER NOT NULL UNIQUE REFERENCES delivery_cash_receipts(id),PRIMARY KEY(collection_id,receipt_id))');
   run('CREATE INDEX IF NOT EXISTS idx_wasooli_account ON wasooli_collections(account_id,id DESC)');
   run("INSERT OR IGNORE INTO meta(key,value) VALUES('wasooli_version','1')");
  });
- migrate_wasooli_discounts();migrate_wasooli_service_discounts();
+ migrate_wasooli_collection_edits();migrate_wasooli_discounts();migrate_wasooli_service_discounts();
+}
+function migrate_wasooli_collection_edits(): void {
+ if(one("SELECT value FROM meta WHERE key='wasooli_collection_edits_version'"))return;
+ transaction(function(){run('CREATE TABLE IF NOT EXISTS wasooli_collection_edits(id INTEGER PRIMARY KEY AUTOINCREMENT,collection_id INTEGER NOT NULL REFERENCES wasooli_collections(id),amount INTEGER NOT NULL CHECK(amount>0),actor_id INTEGER NOT NULL REFERENCES users(id),actor_name TEXT NOT NULL,reason TEXT NOT NULL,request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');run('CREATE INDEX IF NOT EXISTS idx_wasooli_collection_edits_collection ON wasooli_collection_edits(collection_id,id)');run("CREATE TRIGGER IF NOT EXISTS wasooli_collection_edits_immutable_update BEFORE UPDATE ON wasooli_collection_edits BEGIN SELECT RAISE(ABORT,'Wasooli payment corrections cannot be edited.'); END");run("CREATE TRIGGER IF NOT EXISTS wasooli_collection_edits_immutable_delete BEFORE DELETE ON wasooli_collection_edits BEGIN SELECT RAISE(ABORT,'Wasooli payment corrections cannot be deleted.'); END");run("INSERT OR IGNORE INTO meta(key,value) VALUES('wasooli_collection_edits_version','1')");});
+}
+function wasooli_effective_collection_amount(int $id): int {
+ return (int)(one('SELECT COALESCE((SELECT amount FROM wasooli_collection_edits WHERE collection_id=? ORDER BY id DESC LIMIT 1),amount) amount FROM wasooli_collections WHERE id=?',[$id,$id])['amount']??0);
+}
+function wasooli_collection_can_correct(array $collection,array $user): bool {
+ if($user['role']!=='super_admin'||empty($collection['operator_entry_id'])||(int)$collection['actor_id']!==(int)$collection['operator_id'])return false;
+ $operator=one("SELECT id FROM users WHERE id=? AND role='operations'",[(int)$collection['operator_id']]);if(!$operator)return false;
+ if(one('SELECT e.id FROM operator_cash_entries e JOIN operator_cash_periods p ON p.id=e.period_id WHERE e.id=? AND p.closed_at IS NOT NULL',[(int)$collection['operator_entry_id']]))return false;
+ $latestReceipt=(int)(one('SELECT MAX(receipt_id) id FROM wasooli_receipts WHERE collection_id=?',[(int)$collection['id']])['id']??0);if(!$latestReceipt)return false;
+ return !one("SELECT 1 FROM delivery_cash_receipt_lines l JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id JOIN delivery_cash_receipts r ON r.id=l.receipt_id WHERE b.account_id=? AND r.id>? AND (l.bilty_received<>0 OR l.service_received<>0) LIMIT 1",[$collection['account_id'],$latestReceipt]);
+}
+function wasooli_recent_payments(string $account,array $user): array {
+ $collections=query("SELECT c.id,c.dated,1 date_known,u.username created_by,c.account_id,c.actor_id,c.operator_id,c.operator_entry_id,COALESCE((SELECT e.amount FROM wasooli_collection_edits e WHERE e.collection_id=c.id ORDER BY e.id DESC LIMIT 1),c.amount) amount,(SELECT group_concat(DISTINCT d.reference) FROM wasooli_receipts wr JOIN delivery_cash_receipts r ON r.id=wr.receipt_id JOIN deliveries d ON d.id=r.delivery_id WHERE wr.collection_id=c.id) reference,(SELECT group_concat(DISTINCT b.bilty) FROM wasooli_receipts wr JOIN delivery_cash_receipt_lines l ON l.receipt_id=wr.receipt_id JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id WHERE wr.collection_id=c.id AND (l.bilty_received<>0 OR l.service_received<>0)) bilties,c.id wasooli_collection_id,(SELECT MAX(receipt_id) FROM wasooli_receipts WHERE collection_id=c.id) last_receipt_id FROM wasooli_collections c JOIN users u ON u.id=c.actor_id WHERE c.account_id=? ORDER BY c.dated DESC,c.id DESC LIMIT 30",[$account]);
+ foreach($collections as &$row){$row['can_correct']=(int)wasooli_collection_can_correct($row,$user);$row['reference']=$row['reference']?:'Wasooli';}
+ unset($row);
+ $other=query("SELECT r.id,r.dated,r.date_known,r.created_by,d.reference,SUM(l.bilty_received+l.service_received) amount,group_concat(CASE WHEN l.bilty_received<>0 OR l.service_received<>0 THEN b.bilty END,', ') bilties,0 wasooli_collection_id,0 can_correct FROM delivery_cash_receipt_lines l JOIN delivery_cash_receipts r ON r.id=l.receipt_id JOIN deliveries d ON d.id=r.delivery_id JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id WHERE b.account_id=? AND (l.bilty_received<>0 OR l.service_received<>0) AND (NOT EXISTS(SELECT 1 FROM wasooli_receipts wr WHERE wr.receipt_id=r.id) OR r.notes LIKE 'Bilty receipt correction · %') GROUP BY r.id ORDER BY r.dated DESC,r.id DESC LIMIT 30",[$account]);
+ $history=array_merge($collections,$other);usort($history,fn($a,$b)=>strcmp($b['dated'],$a['dated'])?:((int)$b['id']<=>(int)$a['id']));return array_slice($history,0,30);
 }
 function migrate_wasooli_service_discounts(): void {
  if(one("SELECT value FROM meta WHERE key='wasooli_service_discounts_version'"))return;
@@ -43,8 +64,8 @@ function wasooli_details(string $account,array $user,int $page=0): array {
  $customer=wasooli_customer($account);$all=wasooli_debts([$account]);$dues=delivery_customer_dues(['account_ids'=>[$account]]);$summary=$dues['customers'][0];$unpaid=[];$totals=['bilty_balance'=>0,'loading_balance'=>0,'suzuki_balance'=>0,'legacy_balance'=>0];
  foreach($all as $line){$line['balance']=0;foreach(array_keys($totals) as $key){$totals[$key]+=(int)$line[$key];$line['balance']+=(int)$line[$key];}if($line['balance']>0)$unpaid[]=$line;}
  $summary=[...$summary,...$totals,'outstanding'=>array_sum($totals),'bilties'=>count($unpaid)];$count=count($unpaid);$page=max(0,min(max(0,(int)ceil($count/50)-1),$page));$rows=array_slice(array_reverse($unpaid),$page*50,50);
- $history=query("SELECT r.id,r.dated,r.date_known,r.created_by,d.reference,SUM(l.bilty_received+l.service_received) amount,group_concat(CASE WHEN l.bilty_received<>0 OR l.service_received<>0 THEN b.bilty END,', ') bilties FROM delivery_cash_receipt_lines l JOIN delivery_cash_receipts r ON r.id=l.receipt_id JOIN deliveries d ON d.id=r.delivery_id JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id WHERE b.account_id=? AND (l.bilty_received<>0 OR l.service_received<>0) GROUP BY r.id ORDER BY r.dated DESC,r.id DESC LIMIT 30",[$account]);
- $legacyHistory=query("SELECT d.reference,d.dated,di.bilty_received+di.service_received amount,COALESCE(CAST(li.BILLTYNO AS TEXT),i.bilty) bilties,li.REC_DATE received_date FROM deliveries d JOIN delivery_items di ON di.delivery_id=d.id JOIN items i ON i.id=di.item_id LEFT JOIN legacy_IND li ON li.INDNO=di.legacy_id WHERE d.cash_workflow=0 AND i.account_id=? AND (di.bilty_received<>0 OR di.service_received<>0) ORDER BY d.dated DESC,di.id DESC LIMIT 30",[$account]);foreach($legacyHistory as $row){$date=substr((string)($row['received_date']??''),0,10);$known=(bool)preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date);$history[]=['id'=>0,'dated'=>$known?$date:$row['dated'],'date_known'=>(int)$known,'created_by'=>'Original record','reference'=>$row['reference'],'amount'=>(int)$row['amount'],'bilties'=>$row['bilties']];}usort($history,fn($a,$b)=>strcmp($b['dated'],$a['dated'])?:((int)$b['id']<=>(int)$a['id']));$history=array_slice($history,0,30);
+ $history=wasooli_recent_payments($account,$user);
+ $legacyHistory=query("SELECT d.reference,d.dated,di.bilty_received+di.service_received amount,COALESCE(CAST(li.BILLTYNO AS TEXT),i.bilty) bilties,li.REC_DATE received_date FROM deliveries d JOIN delivery_items di ON di.delivery_id=d.id JOIN items i ON i.id=di.item_id LEFT JOIN legacy_IND li ON li.INDNO=di.legacy_id WHERE d.cash_workflow=0 AND i.account_id=? AND (di.bilty_received<>0 OR di.service_received<>0) ORDER BY d.dated DESC,di.id DESC LIMIT 30",[$account]);foreach($legacyHistory as $row){$date=substr((string)($row['received_date']??''),0,10);$known=(bool)preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date);$history[]=['id'=>0,'dated'=>$known?$date:$row['dated'],'date_known'=>(int)$known,'created_by'=>'Original record','reference'=>$row['reference'],'amount'=>(int)$row['amount'],'bilties'=>$row['bilties'],'wasooli_collection_id'=>0,'can_correct'=>0];}usort($history,fn($a,$b)=>strcmp($b['dated'],$a['dated'])?:((int)$b['id']<=>(int)$a['id']));$history=array_slice($history,0,30);
  $last=one('SELECT l.delivery_id FROM delivery_unified_lines l WHERE l.account_id=? ORDER BY l.delivery_id DESC LIMIT 1',[$account]);$operators=[];if($user['role']==='super_admin'){foreach(query("SELECT id,username,full_name FROM users WHERE role='operations' AND active=1 ORDER BY full_name,username") as $operator){$operator['period_token']=operator_cash_token((int)$operator['id']);$operators[]=$operator;}}else $operators[]=['id'=>$user['id'],'username'=>$user['username'],'full_name'=>$user['full_name'],'period_token'=>operator_cash_token((int)$user['id'])];
  $discountHistory=query('SELECT c.dated,w.amount,d.reference,l.bilty,c.actor_id,u.username FROM wasooli_discounts w JOIN wasooli_collections c ON c.id=w.collection_id JOIN delivery_items di ON di.id=w.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN delivery_unified_lines l ON l.delivery_item_id=di.id JOIN users u ON u.id=c.actor_id WHERE c.account_id=? ORDER BY w.id DESC LIMIT 30',[$account]);
  $serviceHistory=query("SELECT c.dated,w.amount,d.reference,l.bilty,c.actor_id,u.username,w.category FROM wasooli_service_discounts w JOIN wasooli_collections c ON c.id=w.collection_id JOIN delivery_items di ON di.id=w.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN delivery_unified_lines l ON l.delivery_item_id=di.id JOIN users u ON u.id=c.actor_id WHERE c.account_id=? ORDER BY w.id DESC LIMIT 30",[$account]);$discountHistory=array_merge($discountHistory,$serviceHistory);usort($discountHistory,fn($a,$b)=>strcmp($b['dated'],$a['dated']));
@@ -84,8 +105,62 @@ foreach($debts as $debt){if(!empty($debt['pending_cash']))throw new RuntimeExcep
   return ['id'=>$collection,'amount'=>$amount,'discount'=>$discount+array_sum(array_column($serviceDiscounts,'amount')),'credit'=>$remaining,'operator_entry_id'=>$entry];
  });
 }
+function wasooli_correct_collection(array $p,array $admin): array {
+ if($admin['role']!=='super_admin')throw new RuntimeException('Only the super admin can correct Wasooli payments.',403);
+ $id=filter_var($p['id']??null,FILTER_VALIDATE_INT);$key=text($p,'request_key',100,true);if(!$id||!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid Wasooli correction request.');
+ $hash=shipment_version($p);
+ return transaction(function()use($p,$admin,$id,$key,$hash){
+  $prior=one('SELECT * FROM wasooli_collection_edits WHERE request_key=?',[$key]);if($prior){if((int)$prior['actor_id']!==(int)$admin['id']||!hash_equals($prior['request_hash'],$hash))throw new RuntimeException('This correction request was already used for different values.',409);return ['id'=>$prior['id'],'replayed'=>true];}
+  $collection=one('SELECT * FROM wasooli_collections WHERE id=?',[$id]);if(!$collection)throw new InvalidArgumentException('Wasooli payment not found.');
+  if(!wasooli_collection_can_correct($collection,$admin))throw new RuntimeException('Only the latest Munshi-recorded customer payment can be corrected. Later payments must be reconciled first.',409);
+  $entry=one('SELECT e.*,p.closed_at FROM operator_cash_entries e JOIN operator_cash_periods p ON p.id=e.period_id WHERE e.id=? AND e.kind=\'collection\' AND e.operator_id=?',[$collection['operator_entry_id'],$collection['operator_id']]);
+  if(!$entry||$entry['actor_id']!=$collection['actor_id'])throw new RuntimeException('The Munshi ledger entry for this payment could not be verified.',409);
+  if($entry['closed_at'])throw new RuntimeException('This Munshi ledger period is already cleared; correct it through a period reconciliation.',409);
+  $amount=money($p,'amount');if(!$amount)throw new InvalidArgumentException('Corrected payment amount must be greater than zero.');
+  $reason=text($p,'reason',1000,true);$oldAmount=wasooli_effective_collection_amount($id);$delta=$amount-$oldAmount;
+  $dated=date('Y-m-d');$cash=(string)$collection['cash_account_id'];$memo='Wasooli correction · '.$collection['id'].' · '.$collection['account_id'];
+  if($delta>0){
+   $debts=wasooli_debts([$collection['account_id']]);$remaining=$delta;$targets=[];
+   foreach($debts as $debt){if(!empty($debt['pending_cash']))throw new RuntimeException('A delivery for this customer has cash awaiting approval. Resolve it before correcting the payment.',409);
+    foreach(['bilty_balance'=>'bilty_received','loading_balance'=>'loading_received','suzuki_balance'=>'suzuki_received','legacy_balance'=>'legacy_service_received'] as $balance=>$field){$take=min($remaining,(int)$debt[$balance]);if($take){$targets[(int)$debt['delivery_id']][(int)$debt['delivery_item_id']][$field]=($targets[(int)$debt['delivery_id']][(int)$debt['delivery_item_id']][$field]??0)+$take;$remaining-=$take;}if(!$remaining)break;}
+    if(!$remaining)break;
+   }
+   if($remaining){$last=one('SELECT l.delivery_id,l.delivery_item_id FROM delivery_unified_lines l WHERE l.account_id=? ORDER BY l.delivery_id DESC,l.delivery_item_id DESC LIMIT 1',[$collection['account_id']]);if(!$last)throw new InvalidArgumentException('This customer has no delivered bilty for the corrected payment.');$targets[(int)$last['delivery_id']][(int)$last['delivery_item_id']]['bilty_received']=($targets[(int)$last['delivery_id']][(int)$last['delivery_item_id']]['bilty_received']??0)+$remaining;}
+   foreach($targets as $deliveryId=>$allocation){$invoice=delivery_cash_invoice((int)$deliveryId);$items=[];foreach($invoice['lines'] as $line){$part=$allocation[(int)$line['delivery_item_id']]??[];$items[]=['id'=>$line['delivery_item_id'],'bilty_received'=>amount_decimal((int)($part['bilty_received']??0)),'loading_received'=>amount_decimal((int)($part['loading_received']??0)),'suzuki_received'=>amount_decimal((int)($part['suzuki_received']??0)),'legacy_service_received'=>amount_decimal((int)($part['legacy_service_received']??0))];}
+    $receipt=unified_record_cash(['delivery_id'=>(int)$deliveryId,'version'=>$invoice['version'],'request_key'=>'wasooli-correction-'.substr(hash('sha256',$key.'-'.$deliveryId),0,40),'dated'=>$dated,'cash_account_id'=>$cash,'notes'=>$memo,'items'=>$items],$admin,true,0,false);run('INSERT INTO wasooli_receipts(collection_id,receipt_id) VALUES(?,?)',[$id,$receipt['id']]);
+   }
+  }elseif($delta<0){
+   $rows=query("SELECT r.id receipt_id,r.delivery_id,r.dated receipt_date,l.delivery_item_id,b.account_id,b.service_advance,l.bilty_received,l.loading_received,l.suzuki_received,l.legacy_service_received,l.service_received FROM wasooli_receipts wr JOIN delivery_cash_receipts r ON r.id=wr.receipt_id JOIN delivery_cash_receipt_lines l ON l.receipt_id=r.id JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id WHERE wr.collection_id=? AND (l.bilty_received<>0 OR l.service_received<>0) ORDER BY r.id DESC,l.delivery_item_id DESC",[$id]);
+   $left=-$delta;$changes=[];
+   foreach($rows as $row){if($left<=0)break;$fields=['bilty_received'=>(int)$row['bilty_received'],'loading_received'=>(int)$row['loading_received'],'suzuki_received'=>(int)$row['suzuki_received'],'legacy_service_received'=>(int)$row['legacy_service_received']];if(!$fields['loading_received']&&!$fields['suzuki_received']&&!$fields['legacy_service_received']&&(int)$row['service_received'])$fields['legacy_service_received']=(int)$row['service_received'];
+    foreach($fields as $field=>$available){if($left<=0)break;if($available<=0)continue;$take=min($left,$available);$deliveryId=(int)$row['delivery_id'];$itemId=(int)$row['delivery_item_id'];$changes[$deliveryId][$itemId]['account_id']=$row['account_id'];$changes[$deliveryId][$itemId][$field]=($changes[$deliveryId][$itemId][$field]??0)+$take;
+     if($field!=='bilty_received'){$priorService=(int)(one('SELECT COALESCE(SUM(x.service_received),0) amount FROM delivery_cash_receipt_lines x WHERE x.delivery_item_id=? AND x.receipt_id<?',[$itemId,(int)$row['receipt_id']])['amount']??0);$priorRefund=(int)(one('SELECT COALESCE(SUM(amount),0) amount FROM delivery_service_refunds WHERE delivery_item_id=? AND receipt_id<?',[$itemId,(int)$row['receipt_id']])['amount']??0);$prepaid=min($take,max(0,(int)$row['service_advance']-$priorService-$priorRefund));$changes[$deliveryId][$itemId]['prepaid']=($changes[$deliveryId][$itemId]['prepaid']??0)+$prepaid;}
+     $left-=$take;
+    }
+   }
+   if($left)throw new RuntimeException('The payment has later adjustments or its allocation cannot be safely reversed.',409);
+   foreach($changes as $deliveryId=>$allocation){$entries=[];$receiptLines=[];$cashReduction=0;$advanceReduction=0;
+    foreach($allocation as $itemId=>$part){$line=one('SELECT b.*,c.legacy_services FROM delivery_cash_lines b JOIN delivery_cash_invoices c ON c.delivery_id=b.delivery_id WHERE b.delivery_item_id=?',[$itemId]);$bilty=(int)($part['bilty_received']??0);$loading=(int)($part['loading_received']??0);$suzuki=(int)($part['suzuki_received']??0);$legacy=(int)($part['legacy_service_received']??0);$service=$loading+$suzuki+$legacy;$prepaid=0;
+     $prepaid=(int)($part['prepaid']??0);
+     $cashReduction+=$bilty+$service-$prepaid;$advanceReduction+=$prepaid;
+     $entries[]=unified_entry($line['account_id'],$bilty);if($loading)$entries[]=unified_entry('SYS-LOADING-RECEIVABLE',$loading);if($suzuki)$entries[]=unified_entry('SYS-SUZUKI-RECEIVABLE',$suzuki);if($legacy)$entries[]=unified_entry('SYS-LEGACY-SERVICE-RECEIVABLE',$legacy);
+     $receiptLines[]=['delivery_item_id'=>$itemId,'bilty_received'=>-$bilty,'service_received'=>-$service,'loading_received'=>-$loading,'suzuki_received'=>-$suzuki,'legacy_service_received'=>-$legacy];
+    }
+    if($cashReduction)$entries[]=unified_entry($cash,-$cashReduction);if($advanceReduction)$entries[]=unified_entry('SYS-SERVICE-ADVANCE-CLEARING',-$advanceReduction);
+    $voucher=delivery_system_voucher('PV',$dated,$memo.' · DL-'.(int)$deliveryId,$entries);
+    $receiptKey='wasooli-correction-'.substr(hash('sha256',$key.'-'.$deliveryId),0,40);run('INSERT INTO delivery_cash_receipts(delivery_id,request_key,dated,cash_account_id,notes,created_by,voucher_id,request_hash) VALUES(?,?,?,?,?,?,?,?)',[$deliveryId,$receiptKey,$dated,$cash,$memo,$admin['username'],$voucher,hash('sha256',$receiptKey)]);
+    $receiptId=(int)db()->lastInsertId();foreach($receiptLines as $line){run('INSERT INTO delivery_cash_receipt_lines(receipt_id,delivery_item_id,bilty_received,service_received,loading_received,suzuki_received,legacy_service_received) VALUES(?,?,?,?,?,?,?)',[$receiptId,$line['delivery_item_id'],$line['bilty_received'],$line['service_received'],$line['loading_received'],$line['suzuki_received'],$line['legacy_service_received']]);run('UPDATE delivery_items SET bilty_received=bilty_received+?,service_received=service_received+? WHERE id=?',[$line['bilty_received'],$line['service_received'],$line['delivery_item_id']]);}
+    run('INSERT INTO wasooli_receipts(collection_id,receipt_id) VALUES(?,?)',[$id,$receiptId]);
+   }
+  }
+  run('INSERT INTO wasooli_collection_edits(collection_id,amount,actor_id,actor_name,reason,request_key,request_hash) VALUES(?,?,?,?,?,?,?)',[$id,$amount,$admin['id'],$admin['username'],$reason,$key,$hash]);$editId=(int)db()->lastInsertId();
+  run('INSERT INTO operator_cash_entry_edits(entry_id,amount,dated,title,notes,cash_account_id,expense_account_id,actor_id,actor_name,reason,request_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[$entry['id'],$amount,$entry['dated'],$entry['title'],$entry['notes'],$entry['cash_account_id'],$entry['expense_account_id'],$admin['id'],$admin['username'],$reason,$key.'-munshi',$hash]);
+  audit('corrected Wasooli collection','wasooli_collection_edit',$editId);return ['id'=>$editId,'collection_id'=>$id,'amount'=>$amount,'replayed'=>false];
+ });
+}
 function wasooli_routes(string $action,string $method,array $p,array $user): void {
  if($action==='wasooli_customers'&&$method==='GET')response(wasooli_list($_GET));
  if($action==='wasooli_customer'&&$method==='GET')response(wasooli_details(text($_GET,'account_id',40,true),$user,max(0,(int)($_GET['page']??0))));
  if($action==='wasooli_collect'&&$method==='POST')response(wasooli_save($p,$user),201);
+ if($action==='edit_wasooli_collection'&&$method==='POST')response(wasooli_correct_collection($p,$user),201);
 }

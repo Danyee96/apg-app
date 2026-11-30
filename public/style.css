@@ -5247,6 +5247,8 @@ html[data-language="roman"] .nav-submenu .nav-link { font-size:10px; }
 .cash-book .toolbar small { margin-top:5px; color:#6c8880; }
 .cash-book-opening,.cash-book-totals { display:flex; flex-wrap:wrap; justify-content:space-between; gap:16px; padding:16px 22px; background:#edf7f1; color:#335b4d; }
 .cash-book-opening strong,.cash-book-totals strong { margin-inline-start:10px; color:#173c30; }
+.cash-book-summary span { display:flex; flex-direction:column; gap:5px; font-size:12px; font-weight:650; }
+.cash-book-summary strong { margin:0; font-size:18px; font-variant-numeric:tabular-nums; }
 .cash-book-totals { border-top:1px solid #d3e5d9; }
 .cash-book-note { margin-top:14px; }
 .cash-book-particular { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:180px; }

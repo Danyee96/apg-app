@@ -3,11 +3,15 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 try {
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(process.env.APG_TEST_URL);await page.locator('#f-username').fill('integration-review');await page.locator('#f-password').fill(process.env.APG_TEST_PASSWORD);await page.locator('#auth-form [type="submit"]').click();await page.locator('.nav-link[data-view="navigation"]').waitFor();
+ await page.addInitScript(()=>Object.defineProperty(navigator,'platform',{value:'MacIntel'}));await page.goto(process.env.APG_TEST_URL);await page.locator('#f-username').fill('integration-review');await page.locator('#f-password').fill(process.env.APG_TEST_PASSWORD);await page.locator('#auth-form [type="submit"]').click();await page.locator('.nav-link[data-view="navigation"]').waitFor();
+ assert.equal(await page.locator('.sidebar-help kbd').innerText(),'⌘ ⇧ K');
+ await page.keyboard.press('Meta+Shift+k');await page.locator('#modal.command-dialog').waitFor({state:'visible'});await page.keyboard.press('Escape');await page.locator('#modal').waitFor({state:'hidden'});
+ await page.keyboard.press('Control+k');await page.locator('#modal.command-dialog').waitFor({state:'visible'});await page.keyboard.press('Escape');await page.locator('#modal').waitFor({state:'hidden'});
  await page.locator('#global-search input').focus();await page.keyboard.press('Alt+h');await page.waitForFunction(()=>state.view==='navigation');
+ await page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'ˆ',code:'KeyD',altKey:true,isComposing:true,bubbles:true})));await page.waitForFunction(()=>state.view==='deliveries');
  for(const [key,view] of [['i','incoming'],['d','deliveries'],['e','daily-expense'],['b','booking']]){await page.keyboard.press(`Alt+${key}`);await page.waitForFunction(view=>state.view===view,view);}
- await page.keyboard.press('Alt+c');await page.locator('#modal').waitFor({state:'visible'});assert.match(await page.locator('#modal').innerText(),/Cash Book/);await page.keyboard.press('Escape');await page.locator('#modal').waitFor({state:'hidden'});
- await page.keyboard.press('Alt+h');await page.waitForFunction(()=>state.view==='navigation');
+ await page.keyboard.press('Alt+c');await page.locator('.cash-book').waitFor();await page.waitForFunction(()=>state.view==='ledger'&&state.ledgerMode==='cashbook');assert.equal(await page.evaluate(()=>listData.account.id),'1-101-001');assert.equal(await page.locator('.cash-book').count(),1);
+ await page.keyboard.press('Alt+h');await page.waitForFunction(()=>state.view==='navigation');await page.locator('.sidebar [data-action="financial-report"][data-report="cashbook"]').click();await page.locator('.cash-book').waitFor();await page.waitForFunction(()=>state.view==='ledger'&&state.ledgerMode==='cashbook');assert.equal(await page.evaluate(()=>listData.account.id),'1-101-001');assert.equal(await page.locator('#modal:visible').count(),0);
  assert.equal(await page.locator('[data-view="dashboard"]').count(),0);
  const views=await page.locator('#navigation [data-view]').evaluateAll(rows=>rows.map(row=>row.dataset.view));
  // Brand and the persistent home link intentionally both go home; each actual menu entry appears once.

@@ -511,8 +511,15 @@ function mobileNavigation() {
 }
 function shell() {
   document.title = "APG — Goods & accounts";
+  const macOS = /Mac|iPhone|iPad/.test(
+    navigator.userAgentData?.platform || navigator.platform || "",
+  );
+  const commandHint = macOS ? "⌘ ⇧ K" : "Ctrl K";
+  const commandTitle = macOS
+    ? "Find a task (Command Shift K; Command K may be intercepted by Chrome)"
+    : "Find a task (Control K)";
   $("#app").innerHTML =
-    `<button class="nav-scrim" data-action="close-menu" aria-label="Close navigation" tabindex="-1"></button><aside class="sidebar" id="navigation" aria-label="Main navigation"><a class="brand" href="#" data-view="navigation"><div class="brand-mark">${icon("box")}</div><div><b>APG<span>.</span></b><small>AZAD PAKISTAN GOODS</small></div></a><nav>${sidebarNavigation()}</nav><div class="sidebar-bottom"><button class="sidebar-help" data-action="command">${icon("search")}<span>Find a task</span><kbd>⌘ K</kbd></button><div class="user">${avatarMarkup(session.profile)}<button class="user-identity" data-view="profile"><b>${esc(displayName())}</b><small>${esc(roleLabel(session.profile.role))}</small></button><button class="icon-btn" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></div></aside><div class="shell"><header class="topbar"><div class="buttons"><button class="icon-btn mobile-menu" data-action="menu" aria-controls="navigation" aria-expanded="false" aria-label="Open navigation">${icon("menu")}</button><div class="breadcrumbs"><span>Workspace</span>${icon("chevron")}<strong id="crumb">Navigation</strong></div></div><div class="top-actions">${APG.picker()}<button type="button" class="icon-btn workspace-refresh" data-action="refresh-workspace" aria-label="Refresh app" title="Refresh app">${icon("refresh")}</button><form id="global-search" class="search-global">${icon("search")}<input name="q" aria-label="Find a bilty" placeholder="Search a bilty, party or customer…"><button type="submit" aria-label="Search">${icon("arrow")}</button></form><button class="icon-btn command-trigger" data-action="command" title="Find a task (Ctrl or Command K)" aria-label="Find a task">${icon("grid")}</button><div class="date-chip">${icon("calendar")}<span>${fmtdate(today())}</span></div></div></header><main class="main" id="main" tabindex="-1"></main><footer class="app-footer"><span><span class="dot"></span> Azad Pakistan Goods</span><span>Goods in motion. Business in order.</span></footer></div>`;
+    `<button class="nav-scrim" data-action="close-menu" aria-label="Close navigation" tabindex="-1"></button><aside class="sidebar" id="navigation" aria-label="Main navigation"><a class="brand" href="#" data-view="navigation"><div class="brand-mark">${icon("box")}</div><div><b>APG<span>.</span></b><small>AZAD PAKISTAN GOODS</small></div></a><nav>${sidebarNavigation()}</nav><div class="sidebar-bottom"><button class="sidebar-help" data-action="command" title="${esc(commandTitle)}">${icon("search")}<span>Find a task</span><kbd>${commandHint}</kbd></button><div class="user">${avatarMarkup(session.profile)}<button class="user-identity" data-view="profile"><b>${esc(displayName())}</b><small>${esc(roleLabel(session.profile.role))}</small></button><button class="icon-btn" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></div></aside><div class="shell"><header class="topbar"><div class="buttons"><button class="icon-btn mobile-menu" data-action="menu" aria-controls="navigation" aria-expanded="false" aria-label="Open navigation">${icon("menu")}</button><div class="breadcrumbs"><span>Workspace</span>${icon("chevron")}<strong id="crumb">Navigation</strong></div></div><div class="top-actions">${APG.picker()}<button type="button" class="icon-btn workspace-refresh" data-action="refresh-workspace" aria-label="Refresh app" title="Refresh app">${icon("refresh")}</button><form id="global-search" class="search-global">${icon("search")}<input name="q" aria-label="Find a bilty" placeholder="Search a bilty, party or customer…"><button type="submit" aria-label="Search">${icon("arrow")}</button></form><button class="icon-btn command-trigger" data-action="command" title="${esc(commandTitle)}" aria-label="Find a task (${commandHint})">${icon("grid")}</button><div class="date-chip">${icon("calendar")}<span>${fmtdate(today())}</span></div></div></header><main class="main" id="main" tabindex="-1"></main><footer class="app-footer"><span><span class="dot"></span> Azad Pakistan Goods</span><span>Goods in motion. Business in order.</span></footer></div>`;
   applyPermissions();
   $('#app').insertAdjacentHTML('beforeend', mobileNavigation());
 }
@@ -1179,6 +1186,19 @@ function openFinancialReport(key) {
   if (key === "cashbook" || key === "bankbook") {
     const group = key === "cashbook" ? "101" : "106";
     const accounts = lookups.accounts.filter((a) => a.group_code === group);
+    if (key === "cashbook") {
+      const cashInHand = accounts.find((account) => account.id === "1-101-001");
+      if (cashInHand) {
+        state.account_id = cashInHand.id;
+        state.ledgerMode = "cashbook";
+        state.cashBookSource = "new";
+        state.cashBookDateMode = "day";
+        state.from = state.to = today();
+        state.page = 0;
+        void navigate("ledger", false);
+        return;
+      }
+    }
     modal(
       report[1],
       "Choose an account to view its recorded ledger.",
@@ -1287,8 +1307,8 @@ async function ledger() {
 function cashBookView(d) {
   const balance = value => `${cash(Math.abs(value))} ${value >= 0 ? 'Dr' : 'Cr'}`;
   const dateControls=state.cashBookDateMode==='range'?`<label>From <input class="filter" type="date" id="filter-from" aria-label="Start date" value="${esc(d.from)}"></label><label>To <input class="filter" type="date" id="filter-to" aria-label="End date" value="${esc(d.to)}"></label>`:`<label>Day <input class="filter" type="date" id="cash-book-date" aria-label="Cash Book date" value="${esc(d.from)}"></label>`;
-  return head('Cash Book', esc(d.account.name) + ' · ' + esc(d.account.id), `<button class="btn" data-action="financial-report" data-report="cashbook">Choose cash account</button>` + btn('Print full report','print-page',false,'print') + btn('Export this page','export',false,'download')) +
-    `<section class="panel cash-book"><div class="toolbar"><div><strong>Cash Book</strong><small>${esc(d.account.name)} · ${esc(d.account.id)} · ${d.source==='original'?'Original backup · ' + fmtdate(d.backup_date):'New app entries only'}</small></div><div class="buttons"><select class="filter" id="cash-book-source" aria-label="Cash Book data source"><option value="new" ${d.source==='new'?'selected':''}>New app entries</option><option value="original" ${d.source==='original'?'selected':''}>Original backup</option></select><button type="button" class="btn ${state.cashBookDateMode!=='range'?'primary':''}" data-action="cash-book-day">Single day</button><button type="button" class="btn ${state.cashBookDateMode==='range'?'primary':''}" data-action="cash-book-range">Date range</button><button type="button" class="btn" data-action="cash-book-today">Today</button>${btn('Full history','ledger-all-history')}${dateControls}</div></div><div class="cash-book-opening"><span>Opening balance</span><strong>${balance(d.opening)}</strong></div><div class="table-scroll"><table><thead><tr><th>S.No</th><th>Date</th><th>Voucher no.</th><th>Particular</th><th class="number">Receipts / debit</th><th class="number">Payments / credit</th><th class="number">Balance</th></tr></thead><tbody>${d.rows.map((r,i)=>`<tr data-cash-book-row="${esc(r.reference||r.row_id)}"><td>${d.page*d.page_size+i+1}</td><td>${fmtdate(r.dated)}</td><td>${esc(r.reference||r.kind||'—')}</td><td><div class="cash-book-particular"><span>${esc(r.memo||'—')}</span><button type="button" class="icon-btn" data-action="cash-book-entry" data-source="${esc(r.source)}" data-account-id="${esc(d.account.id)}" data-row-id="${r.row_id}" aria-label="View details for ${esc(r.reference||r.kind||'cash-book entry')}" title="View details">${icon('eye')}</button></div></td><td class="number">${r.debit?cash(r.debit):'—'}</td><td class="number">${r.credit?cash(r.credit):'—'}</td><td class="number">${balance(r.balance)}</td></tr>`).join('')}</tbody></table></div>${!d.rows.length?empty('No recorded transactions in this date range.'):''}<div class="cash-book-totals"><span>Total receipts / debit <strong>${cash(d.debit)}</strong></span><span>Total payments / credit <strong>${cash(d.credit)}</strong></span><span>Net movement <strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance <strong>${balance(d.closing)}</strong></span></div>${pagination(d)}</section><p class="note cash-book-note">${d.source==='original'?'Original backup entries only. New app vouchers are shown separately. Historical balances require reconciliation.':'New app vouchers only. Opening balance excludes the original backup for imported accounts.'}</p>`;
+  return head('Cash Book', esc(d.account.name) + ' · ' + esc(d.account.id), btn('Print full report','print-page',false,'print') + btn('Export this page','export',false,'download')) +
+    `<section class="panel cash-book"><div class="toolbar"><div><strong>Cash Book</strong><small>${esc(d.account.name)} · ${esc(d.account.id)} · ${d.source==='original'?'Original backup · ' + fmtdate(d.backup_date):'New app entries only'}</small></div><div class="buttons"><select class="filter" id="cash-book-source" aria-label="Cash Book data source"><option value="new" ${d.source==='new'?'selected':''}>New app entries</option><option value="original" ${d.source==='original'?'selected':''}>Original backup</option></select><button type="button" class="btn ${state.cashBookDateMode!=='range'?'primary':''}" data-action="cash-book-day">Single day</button><button type="button" class="btn ${state.cashBookDateMode==='range'?'primary':''}" data-action="cash-book-range">Date range</button><button type="button" class="btn" data-action="cash-book-today">Today</button>${btn('Full history','ledger-all-history')}${dateControls}</div></div><div class="cash-book-opening cash-book-summary"><span>Opening balance<strong>${balance(d.opening)}</strong></span><span>Total receipts / debit<strong>${cash(d.debit)}</strong></span><span>Total payments / credit<strong>${cash(d.credit)}</strong></span><span>Net movement<strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance<strong>${balance(d.closing)}</strong></span></div><div class="table-scroll"><table><thead><tr><th>S.No</th><th>Date</th><th>Voucher no.</th><th>Particular</th><th class="number">Receipts / debit</th><th class="number">Payments / credit</th><th class="number">Balance</th></tr></thead><tbody>${d.rows.map((r,i)=>`<tr data-cash-book-row="${esc(r.reference||r.row_id)}"><td>${d.page*d.page_size+i+1}</td><td>${fmtdate(r.dated)}</td><td>${esc(r.reference||r.kind||'—')}</td><td><div class="cash-book-particular"><span>${esc(r.memo||'—')}</span><button type="button" class="icon-btn" data-action="cash-book-entry" data-source="${esc(r.source)}" data-account-id="${esc(d.account.id)}" data-row-id="${r.row_id}" aria-label="View details for ${esc(r.reference||r.kind||'cash-book entry')}" title="View details">${icon('eye')}</button></div></td><td class="number">${r.debit?cash(r.debit):'—'}</td><td class="number">${r.credit?cash(r.credit):'—'}</td><td class="number">${balance(r.balance)}</td></tr>`).join('')}</tbody></table></div>${!d.rows.length?empty('No recorded transactions in this date range.'):''}<div class="cash-book-totals"><span>Total receipts / debit <strong>${cash(d.debit)}</strong></span><span>Total payments / credit <strong>${cash(d.credit)}</strong></span><span>Net movement <strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance <strong>${balance(d.closing)}</strong></span></div>${pagination(d)}</section><p class="note cash-book-note">${d.source==='original'?'Original backup entries only. New app vouchers are shown separately. Historical balances require reconciliation.':'New app vouchers only. Opening balance excludes the original backup for imported accounts.'}</p>`;
 }
 async function showCashBookEntry(source,accountId,rowId) {
  const d=await api('cash_book_entry',null,{source,account_id:accountId,row_id:rowId});
@@ -4143,7 +4163,7 @@ document.addEventListener("keydown", (e) => {
   const shortcut=(e.code.startsWith("Key")?e.code.slice(3):e.key).toLowerCase();
   if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&["h","i","d","e","b","c"].includes(shortcut)){
     e.preventDefault();
-    if(e.repeat||e.isComposing)return;
+    if(e.repeat)return;
     if(shortcut==="c"){
       if(!can("ledger.view")){toast("Your account does not have access to this screen.");return;}
       if(currentForm&&!confirm(APG.t("Leave this entry? Unsaved changes will be lost.")))return;
@@ -4155,11 +4175,12 @@ document.addEventListener("keydown", (e) => {
     void navigate(views[shortcut]);
     return;
   }
-  if (
-    (e.metaKey || e.ctrlKey) &&
-    e.key.toLowerCase() === "k" &&
-    session?.user
-  ) {
+  const taskPaletteShortcut =
+    e.code === "KeyK" &&
+    !e.altKey &&
+    ((e.metaKey && !e.ctrlKey) ||
+      (e.ctrlKey && !e.metaKey && !e.shiftKey));
+  if (taskPaletteShortcut && session?.user) {
     e.preventDefault();
     if (!$("#modal").open) commandPalette();
     return;

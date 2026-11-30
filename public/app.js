@@ -1960,8 +1960,8 @@ async function goodsAnalyticsPage() {
  const data=await api("goods_analytics",null,{from:state.from||"",to:state.to||"",status:state.goodsStatus||"pending"});
  return head("Goods analytics","Approved incoming goods only. Pending submissions enter these totals after approval.")+`<section class="panel"><div class="panel-body"><div class="form-grid"><div class="field"><label for="goods-analytics-status">Goods status</label><select id="goods-analytics-status"><option value="pending" ${(state.goodsStatus||'pending')==='pending'?'selected':''}>Awaiting delivery</option><option value="all" ${state.goodsStatus==='all'?'selected':''}>All arrivals</option><option value="delivered" ${state.goodsStatus==='delivered'?'selected':''}>Delivered</option></select></div><div class="field"><label for="filter-from">From date</label><input id="filter-from" type="date" value="${esc(state.from||'')}"></div><div class="field"><label for="filter-to">To date</label><input id="filter-to" type="date" value="${esc(state.to||'')}"></div></div>${detailCells([["Total quantity",num(data.totals.quantity)],["Bilties",num(data.totals.bilties)],["Shipments",num(data.totals.shipments)]])}</div></section>`+goodsAnalyticsSection(data.rows,"Goods analytics",true);
 }
-function deliveryFacts(rows) {
-  return `<dl class="delivery-facts">${rows.map(([label,value,wide])=>`<div${wide?' class="delivery-fact-wide"':''}><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
+function deliveryFacts(rows, className = "") {
+  return `<dl class="delivery-facts${className ? ` ${esc(className)}` : ""}">${rows.map(([label,value,wide])=>`<div${wide?' class="delivery-fact-wide"':''}><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`;
 }
 let deliveryWalkin = false;
 function deliveryEntryCash() { return deliveryLegacyCash() || deliveryWalkin; }

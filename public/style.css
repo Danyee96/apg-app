@@ -5188,6 +5188,13 @@ html[data-language="roman"] .nav-submenu .nav-link { font-size:10px; }
 .daily-ledger-table td:not(:first-child) { text-align:end; font-size:17px; font-weight:700; }
 .daily-ledger-table .link { font-size:14px; font-weight:700; text-align:start; }
 .daily-ledger-table small { font-size:11px; line-height:1.6; }
+.daily-ledger-table .daily-discount { display:inline-block; margin-top:5px; padding:3px 8px; border-radius:999px; background:#fff0ef; color:#b42318; font-size:12px; font-weight:750; }
+.daily-ledger-table .daily-discount strong { font-weight:800; }
+.wasooli-discount-highlight { margin:0 0 18px; padding:14px 16px; border:1px solid #f3aaa5; border-radius:12px; background:#fff3f2; color:#a51d18; }
+.wasooli-discount-highlight > strong { display:block; margin-bottom:12px; color:#a51d18; font-size:16px; }
+.wasooli-discount-facts { margin:0; }
+.wasooli-discount-facts dt,.wasooli-discount-facts dd { color:#a51d18; }
+.wasooli-discount-facts dd { font-weight:750; }
 .daily-ledger-table p { margin:9px 0; font-size:12px; color:#70847e; }
 .daily-incoming { color:#0b8c60; }
 .daily-outgoing { color:#c64741; }

@@ -19,9 +19,9 @@ function wasooli_effective_collection_amount(int $id): int {
  return (int)(one('SELECT COALESCE((SELECT amount FROM wasooli_collection_edits WHERE collection_id=? ORDER BY id DESC LIMIT 1),amount) amount FROM wasooli_collections WHERE id=?',[$id,$id])['amount']??0);
 }
 function wasooli_collection_can_correct(array $collection,array $user): bool {
- if($user['role']!=='super_admin'||empty($collection['operator_entry_id'])||(int)$collection['actor_id']!==(int)$collection['operator_id'])return false;
- $operator=one("SELECT id FROM users WHERE id=? AND role='operations'",[(int)$collection['operator_id']]);if(!$operator)return false;
- if(one('SELECT e.id FROM operator_cash_entries e JOIN operator_cash_periods p ON p.id=e.period_id WHERE e.id=? AND p.closed_at IS NOT NULL',[(int)$collection['operator_entry_id']]))return false;
+ if($user['role']!=='super_admin')return false;
+ if(!empty($collection['operator_entry_id'])&&one('SELECT e.id FROM operator_cash_entries e JOIN operator_cash_periods p ON p.id=e.period_id WHERE e.id=? AND p.closed_at IS NOT NULL',[(int)$collection['operator_entry_id']]))return false;
+ if(one('SELECT 1 FROM labour_clearances WHERE created_at >= (SELECT created_at FROM wasooli_collections WHERE id=?) LIMIT 1',[(int)$collection['id']]))return false;
  $latestReceipt=(int)(one('SELECT MAX(receipt_id) id FROM wasooli_receipts WHERE collection_id=?',[(int)$collection['id']])['id']??0);if(!$latestReceipt)return false;
  return !one("SELECT 1 FROM delivery_cash_receipt_lines l JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id JOIN delivery_cash_receipts r ON r.id=l.receipt_id WHERE b.account_id=? AND r.id>? AND (l.bilty_received<>0 OR l.service_received<>0) LIMIT 1",[$collection['account_id'],$latestReceipt]);
 }
@@ -112,10 +112,11 @@ function wasooli_correct_collection(array $p,array $admin): array {
  return transaction(function()use($p,$admin,$id,$key,$hash){
   $prior=one('SELECT * FROM wasooli_collection_edits WHERE request_key=?',[$key]);if($prior){if((int)$prior['actor_id']!==(int)$admin['id']||!hash_equals($prior['request_hash'],$hash))throw new RuntimeException('This correction request was already used for different values.',409);return ['id'=>$prior['id'],'replayed'=>true];}
   $collection=one('SELECT * FROM wasooli_collections WHERE id=?',[$id]);if(!$collection)throw new InvalidArgumentException('Wasooli payment not found.');
-  if(!wasooli_collection_can_correct($collection,$admin))throw new RuntimeException('Only the latest Munshi-recorded customer payment can be corrected. Later payments must be reconciled first.',409);
-  $entry=one('SELECT e.*,p.closed_at FROM operator_cash_entries e JOIN operator_cash_periods p ON p.id=e.period_id WHERE e.id=? AND e.kind=\'collection\' AND e.operator_id=?',[$collection['operator_entry_id'],$collection['operator_id']]);
-  if(!$entry||$entry['actor_id']!=$collection['actor_id'])throw new RuntimeException('The Munshi ledger entry for this payment could not be verified.',409);
-  if($entry['closed_at'])throw new RuntimeException('This Munshi ledger period is already cleared; correct it through a period reconciliation.',409);
+  if(!wasooli_collection_can_correct($collection,$admin))throw new RuntimeException('This payment cannot be corrected after a clearance or a later customer payment.',409);
+  $entry=null;if(!empty($collection['operator_entry_id'])){
+   $entry=one('SELECT e.*,p.closed_at FROM operator_cash_entries e JOIN operator_cash_periods p ON p.id=e.period_id WHERE e.id=? AND e.kind=\'collection\' AND e.operator_id=?',[$collection['operator_entry_id'],$collection['operator_id']]);
+   if(!$entry||$entry['actor_id']!=$collection['actor_id'])throw new RuntimeException('The Munshi ledger entry for this payment could not be verified.',409);
+  }
   $amount=money($p,'amount');if(!$amount)throw new InvalidArgumentException('Corrected payment amount must be greater than zero.');
   $reason=text($p,'reason',1000,true);$oldAmount=wasooli_effective_collection_amount($id);$delta=$amount-$oldAmount;
   $dated=date('Y-m-d');$cash=(string)$collection['cash_account_id'];$memo='Wasooli correction · '.$collection['id'].' · '.$collection['account_id'];
@@ -154,7 +155,7 @@ function wasooli_correct_collection(array $p,array $admin): array {
    }
   }
   run('INSERT INTO wasooli_collection_edits(collection_id,amount,actor_id,actor_name,reason,request_key,request_hash) VALUES(?,?,?,?,?,?,?)',[$id,$amount,$admin['id'],$admin['username'],$reason,$key,$hash]);$editId=(int)db()->lastInsertId();
-  run('INSERT INTO operator_cash_entry_edits(entry_id,amount,dated,title,notes,cash_account_id,expense_account_id,actor_id,actor_name,reason,request_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[$entry['id'],$amount,$entry['dated'],$entry['title'],$entry['notes'],$entry['cash_account_id'],$entry['expense_account_id'],$admin['id'],$admin['username'],$reason,$key.'-munshi',$hash]);
+  if($entry)run('INSERT INTO operator_cash_entry_edits(entry_id,amount,dated,title,notes,cash_account_id,expense_account_id,actor_id,actor_name,reason,request_key,request_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[$entry['id'],$amount,$entry['dated'],$entry['title'],$entry['notes'],$entry['cash_account_id'],$entry['expense_account_id'],$admin['id'],$admin['username'],$reason,$key.'-munshi',$hash]);
   audit('corrected Wasooli collection','wasooli_collection_edit',$editId);return ['id'=>$editId,'collection_id'=>$id,'amount'=>$amount,'replayed'=>false];
  });
 }

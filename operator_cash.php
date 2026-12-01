@@ -82,8 +82,8 @@ function migrate_labour_payable_resets(): void {
  });
 }
 function labour_payable_earned(?string $from,string $through): int {
- $range=$from===null?'dated<=?':'dated>=? AND dated<=?';$args=$from===null?[$through,$through,$through]:[$from,$through,$from,$through,$from,$through];
- $dates=query("SELECT dated FROM shipments WHERE kind='incoming' AND $range UNION SELECT dated FROM deliveries WHERE $range UNION SELECT e.dated FROM labour_advances l JOIN operator_cash_entries e ON e.id=l.entry_id WHERE $range",$args);
+ $range=$from===null?'dated<=?':'dated>=? AND dated<=?';$args=$from===null?[$through,$through,$through,$through]:[$from,$through,$from,$through,$from,$through,$from,$through];
+ $dates=query("SELECT dated FROM shipments WHERE kind='incoming' AND $range UNION SELECT dated FROM deliveries WHERE $range UNION SELECT dated FROM delivery_cash_receipts WHERE $range UNION SELECT e.dated FROM labour_advances l JOIN operator_cash_entries e ON e.id=l.entry_id WHERE $range",$args);
  $earned=0;foreach($dates as $row)$earned+=daily_labour_expense(['dated'=>$row['dated']])['total'];return $earned;
 }
 function labour_payable_paid(?string $from,string $through): int {
@@ -323,7 +323,7 @@ function operator_cash_entry_edit(array $p,array $user): array {
 }
 function daily_labour_expense(array $p): array {
  $date=empty($p['dated'])?date('Y-m-d'):day($p,'dated');
- $deliveries=query("SELECT d.id,d.reference,d.receiver,COUNT(di.id) bilties,COALESCE(SUM(COALESCE(di.loading_charge,CAST(ROUND(li.LOADING_AMT*100) AS INTEGER),i.loading,0)),0) loading,COALESCE(SUM(COALESCE(r.suzuki_received,0)),0) suzuki FROM deliveries d JOIN delivery_items di ON di.delivery_id=d.id JOIN items i ON i.id=di.item_id LEFT JOIN legacy_IND li ON li.INDNO=di.legacy_id LEFT JOIN (SELECT delivery_item_id,SUM(suzuki_received) suzuki_received FROM delivery_cash_receipt_lines GROUP BY delivery_item_id) r ON r.delivery_item_id=di.id WHERE d.dated=? GROUP BY d.id ORDER BY d.id DESC",[$date]);
+ $deliveries=query("SELECT d.id,d.reference,d.receiver,COUNT(di.id) bilties,COALESCE(SUM(CASE WHEN d.dated=? THEN COALESCE(di.loading_charge,CAST(ROUND(li.LOADING_AMT*100) AS INTEGER),i.loading,0) ELSE 0 END),0) loading,COALESCE(SUM(COALESCE(r.suzuki_received,0)),0) suzuki FROM deliveries d JOIN delivery_items di ON di.delivery_id=d.id JOIN items i ON i.id=di.item_id LEFT JOIN legacy_IND li ON li.INDNO=di.legacy_id LEFT JOIN (SELECT l.delivery_item_id,SUM(l.suzuki_received) suzuki_received FROM delivery_cash_receipt_lines l JOIN delivery_cash_receipts receipt ON receipt.id=l.receipt_id WHERE receipt.dated=? GROUP BY l.delivery_item_id) r ON r.delivery_item_id=di.id WHERE d.dated=? OR r.delivery_item_id IS NOT NULL GROUP BY d.id ORDER BY d.id DESC",[$date,$date,$date]);
  $incoming=query("SELECT s.id,s.reference,s.truck,s.labour_bonus,COALESCE(SUM(i.qty),0) quantity,COUNT(i.id) bilties FROM shipments s LEFT JOIN items i ON i.shipment_id=s.id WHERE s.kind='incoming' AND s.dated=? GROUP BY s.id ORDER BY s.id DESC",[$date]);
  $advances=query("SELECT e.id,e.amount,e.dated,e.notes,e.actor_name,l.labour_name,u.full_name,u.username FROM labour_advances l JOIN operator_cash_entries e ON e.id=l.entry_id JOIN users u ON u.id=e.operator_id WHERE e.dated=? ORDER BY e.id DESC",[$date]);
  $loading=array_sum(array_column($deliveries,'loading'));$suzuki=array_sum(array_column($deliveries,'suzuki'));$bonus=array_sum(array_column($incoming,'labour_bonus'));$quantity=array_sum(array_column($incoming,'quantity'));$half=intdiv($suzuki+1,2);$shahG=$quantity*100;$advancesTotal=array_sum(array_column($advances,'amount'));$gross=$loading+$half+$bonus+$shahG;

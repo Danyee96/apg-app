@@ -25,6 +25,14 @@ def check(base,database,password):
  assert result['quantity']==614 and result['shah_g']==61400 and result['labour_bonus']==30000
  assert result['loading']==15000 and result['suzuki']==5000 and result['half_suzuki']==2500 and result['total']==108900
  assert len(result['incoming'])==2 and len(result['deliveries'])==2
+ db=sqlite3.connect(database)
+ delivery_id=db.execute("SELECT id FROM deliveries WHERE receiver='Labour test' ORDER BY id LIMIT 1").fetchone()[0]
+ item_id=db.execute('SELECT id FROM delivery_items WHERE delivery_id=?',(delivery_id,)).fetchone()[0]
+ db.execute("INSERT INTO delivery_cash_receipts(delivery_id,request_key,dated,notes,created_by,request_hash) VALUES(?,?,?,?,?,?)",(delivery_id,str(uuid.uuid4()),'2035-01-03','','test','test'))
+ receipt_id=db.execute('SELECT last_insert_rowid()').fetchone()[0]
+ db.execute('INSERT INTO delivery_cash_receipt_lines(receipt_id,delivery_item_id,bilty_received,service_received,loading_received,suzuki_received) VALUES(?,?,?,?,?,?)',(receipt_id,item_id,0,1000,0,1000));db.commit();db.close()
+ later=admin.call('daily_labour_expense',params={'dated':'2035-01-03'});assert later['suzuki']==1000 and later['half_suzuki']==500 and later['loading']==0
+ assert admin.call('daily_labour_expense',params={'dated':date})['suzuki']==5000
  admin.call('save_user',{'username':'labour-ops','full_name':'Labour operator','role':'operations','active':1,'permissions':['incoming.create'],'password':'Labour-operator-2026'},status=201)
  ops=Client();ops.call('login',{'username':'labour-ops','password':'Labour-operator-2026'});assert ops.call('daily_labour_expense',params={'dated':date})['total']==108900
  pending=ops.call('save_shipment',{'kind':'incoming','dated':date,'station_id':station,'truck':'PENDING-LABOUR','labour_bonus':'1000','items':[{'account_id':customer,'bilty':'LABOUR-PENDING','qty':100,'bilty_amount':'1'}]},status=201);assert pending['pending'] and ops.call('daily_labour_expense',params={'dated':date})['total']==108900
@@ -41,7 +49,7 @@ def check(base,database,password):
  admin.call('save_user',{'username':'labour-viewer','full_name':'Labour viewer','role':'viewer','active':1,'permissions':['deliveries.view'],'password':'Labour-viewer-2026'},status=201)
  viewer=Client();viewer.call('login',{'username':'labour-viewer','password':'Labour-viewer-2026'});viewer.call('daily_labour_expense',params={'dated':date},status=403)
  admin.call('daily_labour_expense',params={'dated':'not-a-date'},status=422)
- empty=admin.call('daily_labour_expense',params={'dated':'2035-01-03'});assert empty['total']==0 and not empty['incoming'] and not empty['deliveries']
+ empty=admin.call('daily_labour_expense',params={'dated':'2035-01-04'});assert empty['total']==0 and not empty['incoming'] and not empty['deliveries']
  admin.call('save_shipment',{'kind':'incoming','dated':today,'station_id':station,'truck':'CLEAR-LABOUR','labour_bonus':'500','items':[{'account_id':customer,'bilty':'CLEAR-LABOUR','qty':1,'bilty_amount':'1'}]},status=201)
  summary=admin.call('labour_clearance_summary');assert summary['outstanding']>0
  assert summary['before_today']>0

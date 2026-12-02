@@ -5377,3 +5377,8 @@ html[dir="rtl"] .wasooli-customer.wasooli-selected { box-shadow:inset -4px 0 #08
  .u-two-grids tbody tr[data-u-service-row]::before { content:'Loading / Suzuki collections'; grid-column:1 / -1; padding:8px; font-weight:700; color:#36576c; }
  .u-two-grids tfoot { order:2147483646; }
 }
+
+.bilty-search-table tbody tr.bilty-delivered { background: #eef8f1; }
+.bilty-search-table tbody tr.bilty-pending { background: #fff6e9; }
+.bilty-search-table tbody tr.bilty-delivered:hover { background: #e2f3e8; }
+.bilty-search-table tbody tr.bilty-pending:hover { background: #ffefd8; }

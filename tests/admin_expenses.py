@@ -23,5 +23,6 @@ def check(base,database,password):
  assert admin.call('ledger',params={'account_id':cash})['closing']==cash_before-12550
  assert admin.call('ledger',params={'account_id':expense})['closing']==expense_before+12550
  filtered=admin.call('admin_expenses',params={'search':'Admin expense fixture','from':today,'to':today});assert filtered['amount']==12550 and filtered['rows'][0]['id']==saved['id'] and filtered['rows'][0]['cash_account_id']==cash
+ automatic={**entry,'request_key':str(uuid.uuid4()),'title':'Automatic expense date'};del automatic['dated'];auto_saved=admin.call('save_admin_expense',automatic,status=201);auto_row=admin.call('admin_expenses',params={'search':'Automatic expense date'})['rows'][0];assert auto_row['id']==auto_saved['id'] and auto_row['dated']==today and auto_row['created_at']
  db=sqlite3.connect(database);assert db.execute('SELECT COUNT(*) FROM admin_expenses WHERE request_key=?',(entry['request_key'],)).fetchone()[0]==1;assert not db.execute('SELECT voucher_id FROM voucher_lines GROUP BY voucher_id HAVING SUM(debit)<>SUM(credit)').fetchall();assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok';db.close();print('Admin expense posts once to selected accounts without changing munshi custody.')
 if __name__=='__main__':main(check)

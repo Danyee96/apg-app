@@ -169,12 +169,14 @@ function canView(view) {
     "customer-goods-ledger": "customers.view",
     accounts: "vouchers.view",
     ledger: "ledger.view",
+    "expense-category": "ledger.view",
     "financial-reports": "ledger.view",
     "financial-detail": "reports.view",
     settings: "settings.view",
     backups: "backups.create",
     archive: "archive.view",
   };
+  if (view === "admin-expense") return isSuper();
   if (["daily-expense", "daily-wasooli", "daily-labour-expense"].includes(view)) return isSuper() || isOperations();
   if (view === "temporary-customers") return can("incoming.view") || can("customers.view");
   if (view === "delivery-cash" || view === "pending-cash") return isSuper() || (isOperations() && can('deliveries.create'));
@@ -226,6 +228,9 @@ function actionAllowed(action, el) {
     "customer-ledger": "ledger.view",
     "report-ledger": "ledger.view",
     "cash-book-entry": "ledger.view",
+    "expense-category": "ledger.view",
+    "expense-category-today": "ledger.view",
+    "expense-category-history": "ledger.view",
     "new-account": "accounts.create",
     "new-area": "areas.manage",
     "edit-area": "areas.manage",
@@ -307,6 +312,7 @@ function navigationHub() {
     "financial-reports":
       "Explore account activity, balances and accounting reports.",
     "temporary-customers": "Review temporary customers and their incoming goods.",
+    "admin-expense": "Review expenses recorded by the super admin.",
     "daily-expense": "Delivery collections, expenses and munshi receivables until cleared.",
     "daily-wasooli": "Find customers and record market collections.",
     "daily-labour-expense": "See each day’s labour payable and its source entries.",
@@ -336,7 +342,7 @@ function navigationHub() {
       "finance",
       "Accounts & reporting",
       "Your accounting tools, together.",
-      ["daily-expense", "daily-wasooli", "daily-labour-expense", "accounts", "reports", "financial-reports"],
+      ["admin-expense", "daily-expense", "daily-wasooli", "daily-labour-expense", "accounts", "reports", "financial-reports"],
     ],
     [
       "workspace",
@@ -442,9 +448,10 @@ const navs = [
   ["customers", "users", "Customers"],
   ["customer-goods-ledger", "report", "Customer ledger"],
   ["temporary-customers", "users", "Temporary customers"],
-  ["daily-expense", "wallet", "Daily expense"],
-  ["daily-wasooli", "wallet", "Daily Wasooli"],
-  ["daily-labour-expense", "wallet", "Daily labour expense"],
+  ["admin-expense", "wallet", "Admin expense"],
+  ["daily-expense", "wallet", "Munshi expense"],
+  ["daily-wasooli", "wallet", "Wasooli"],
+  ["daily-labour-expense", "wallet", "Labour expense"],
   ["accounts", "wallet", "Accounts & vouchers"],
   ["reports", "report", "Reports"],
   ["financial-reports", "wallet", "Financial Reports"],
@@ -457,6 +464,23 @@ const navs = [
 function initialView() {
   const query = new URLSearchParams(location.search);
   let requested = query.get("view");
+  if(requested === "expense-category" && canView("expense-category")){
+    const category=query.get("category");
+    if(lookups.accounts.some(row=>row.id.startsWith("5-")&&row.group_code===category)){
+      state.expenseCategory=category;state.from=/^\d{4}-\d{2}-\d{2}$/.test(query.get("from")||"")?query.get("from"):today();state.to=/^\d{4}-\d{2}-\d{2}$/.test(query.get("to")||"")?query.get("to"):today();return "expense-category";
+    }
+  }
+  if(requested === "financial-detail" && canView("financial-detail")){
+    const report=query.get("report");
+    if(["profit","trial","balances","daybook","journal","vouchers"].includes(report)){
+      state.financialReport=report;
+      state.from=/^\d{4}-\d{2}-\d{2}$/.test(query.get("from")||"")?query.get("from"):(report==='profit'||report==='daybook'?today():recentHistoryStart());
+      state.to=/^\d{4}-\d{2}-\d{2}$/.test(query.get("to")||"")?query.get("to"):today();
+      if(state.from>state.to)state.from=state.to;
+      state.page=Math.max(0,Number.parseInt(query.get("page")||"0",10)||0);
+      return "financial-detail";
+    }
+  }
   if(requested === "ledger"){
     const account=query.get("account"),mode=query.get("mode"),source=query.get("source");
     const selected=lookups.accounts.find(row=>row.id===account&&row.status==='A');
@@ -503,7 +527,7 @@ function sidebarNavigation() {
     group('nav-incoming','Incoming goods','incoming',['incoming','pending-incoming'])+
     link('deliveries')+
     link('booking')+group('nav-customers','Customers','users',['customers','customer-goods-ledger','temporary-customers'])+
-    '<div class="nav-label">FINANCE & WORKSPACE</div>'+group('nav-daily','Daily expense','wallet',['daily-expense','daily-wasooli','daily-labour-expense'])+group('nav-accounts-reports','Accounts & Reports','wallet',['accounts'],(can('ledger.view')?`<button class="nav-link" data-action="financial-report" data-report="cashbook">${icon('wallet')}<span>Cash Book</span></button>`:'')+(can('reports.view')?`<button class="nav-link" data-action="financial-report" data-report="profit">${icon('report')}<span>Profit and Loss</span></button>`:''))+group('nav-settings','Settings','settings',['settings','backups','users','profile','archive'],group('nav-goods-settings','Goods Settings','box',['goods-analytics','goods-categories']));
+    '<div class="nav-label">FINANCE & WORKSPACE</div>'+group('nav-daily','Expenses','wallet',['admin-expense','daily-expense','daily-wasooli','daily-labour-expense'])+group('nav-accounts','Accounts','wallet',[],can('ledger.view')?[...new Map(lookups.accounts.filter(a=>a.id.startsWith('5-')).map(a=>[a.group_code,a.group_name])).entries()].map(([code,name])=>`<button class="nav-link" data-action="expense-category" data-category="${esc(code)}">${icon('wallet')}<span>${esc(name)}</span></button>`).join(''):'')+group('nav-accounts-reports','Reports','wallet',[],(can('ledger.view')?`<button class="nav-link" data-action="financial-report" data-report="cashbook">${icon('wallet')}<span>Cash Book</span></button>`:'')+(can('reports.view')?`<button class="nav-link" data-action="financial-report" data-report="profit">${icon('report')}<span>Profit and Loss</span></button>`:''))+group('nav-settings','Settings','settings',['settings','backups','users','profile','archive'],group('nav-goods-settings','Goods Settings','box',['goods-analytics','goods-categories']));
 }
 function mobileNavigation() {
   const links = [['overview','grid','Home'],['incoming','incoming','Incoming'],['deliveries','truck','Delivery'],['daily-wasooli','wallet','Wasooli']];
@@ -577,6 +601,8 @@ async function navigate(view, reset = true) {
     return false;
   currentForm = null;
   closeModal();
+  if (view === "admin-expense") dailyTab = "admin";
+  else if (view === "daily-expense" && state.view !== view) dailyTab = "ledger";
   state.view = view;
   if (view !== "bilties") {
     state.inquiry = null;
@@ -613,8 +639,9 @@ async function navigate(view, reset = true) {
   return true;
 }
 function rememberCurrentPage() {
+  const financialPage=state.view==='financial-detail'&&['profit','trial','balances','daybook','journal','vouchers'].includes(state.financialReport);
   const ledgerPage=state.view==='ledger'&&canView('ledger')&&lookups.accounts.some(row=>row.id===state.account_id&&row.status==='A');
-  if(!session?.user || (!navs.some(([view]) => view === state.view) && !ledgerPage) || !canView(state.view)) return;
+  if(!session?.user || (!navs.some(([view]) => view === state.view) && !ledgerPage && !financialPage && state.view !== 'expense-category') || !canView(state.view)) return;
   if(state.view === "deliveries" && unifiedTab === "reports" && unifiedReportDateMode === "single") state.from = state.to = state.from || today();
   const url = new URL(location.href);
   url.searchParams.set("view", state.view);
@@ -622,6 +649,8 @@ function rememberCurrentPage() {
   if(state.view === "deliveries") url.searchParams.set("tab", unifiedTab);
   else url.searchParams.delete("tab");
   for(const key of ["payment","dates","sort","from","to"]) url.searchParams.delete(key);
+  if(financialPage){url.searchParams.set("report",state.financialReport);url.searchParams.set("from",state.from||today());url.searchParams.set("to",state.to||today());if(state.page)url.searchParams.set("page",String(state.page));}else url.searchParams.delete("report");
+  if(state.view === "expense-category"){url.searchParams.set("category",state.expenseCategory);url.searchParams.set("from",state.from||today());url.searchParams.set("to",state.to||today());}else url.searchParams.delete("category");
   if(ledgerPage){
     url.searchParams.set("account",state.account_id);
     url.searchParams.set("mode",state.ledgerMode);
@@ -661,7 +690,12 @@ async function render() {
       case "overview":
         html = await overview();
         break;
+      case "admin-expense":
+        dailyTab = "admin";
+        html = await adminExpensePage();
+        break;
       case "daily-expense":
+        if (dailyTab === "admin") dailyTab = "ledger";
         html = await dailyExpensePage();
         break;
       case "daily-wasooli":
@@ -706,6 +740,9 @@ async function render() {
         break;
       case "deliveries":
         html = await unifiedPage();
+        break;
+      case "expense-category":
+        html = await expenseCategoryPage();
         break;
       case "accounts":
         html = await accounts();
@@ -1167,12 +1204,18 @@ function financialReports() {
       .join("")}`
   );
 }
+async function expenseCategoryPage() {
+ const data = await api('expense_category_ledger', null, {category:state.expenseCategory, from:state.from||today(), to:state.to||today(), __render:requestID});
+ const total = data.accounts.reduce((sum, row) => sum + Number(row.debit) - Number(row.credit), 0);
+ const rows = data.accounts.map(row => `<tr><td><button class="link" data-action="customer-ledger" data-ledger-mode="detail" data-from="${esc(data.from)}" data-to="${esc(data.to)}" data-id="${esc(row.id)}">${esc(row.name)}</button><small>${esc(row.id)}</small></td><td class="number">${cash(row.debit)}</td><td class="number">${cash(row.credit)}</td><td class="number"><strong>${cash(Number(row.debit)-Number(row.credit))}</strong></td></tr>`).join('');
+ return head(data.name, 'Expense accounts and activity for the selected dates.') + `<div class="metrics"><div class="metric"><span>Total expenses</span><strong>${cash(total)}</strong><small>${fmtdate(data.from)} – ${fmtdate(data.to)}</small></div></div><section class="panel"><div class="toolbar"><strong>Expense accounts</strong><div class="buttons"><button type="button" class="btn" data-action="expense-category-today">Today</button><button type="button" class="btn" data-action="expense-category-history">Full history</button><input class="filter" type="date" id="filter-from" aria-label="From date" value="${esc(data.from)}"><span>–</span><input class="filter" type="date" id="filter-to" aria-label="To date" value="${esc(data.to)}"></div></div><div class="table-scroll"><table><thead><tr><th>Expense account</th><th class="number">Debit</th><th class="number">Credit</th><th class="number">Net expense</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
 function openFinancialReport(key) {
   const report = financialReportCards.find((r) => r[0] === key);
   if (!report) return;
-  if (["trial", "balances", "daybook", "journal", "vouchers"].includes(key)) {
+  if (["trial", "balances", "daybook", "journal", "vouchers", "profit"].includes(key)) {
     state.financialReport = key;
-    state.from = key === "daybook" ? today() : recentHistoryStart();
+    state.from = ["daybook", "profit"].includes(key) ? today() : recentHistoryStart();
     state.to = today();
     state.search = "";
     state.page = 0;
@@ -1185,20 +1228,7 @@ function openFinancialReport(key) {
   }
   if (key === "cashbook" || key === "bankbook") {
     const group = key === "cashbook" ? "101" : "106";
-    const accounts = lookups.accounts.filter((a) => a.group_code === group);
-    if (key === "cashbook") {
-      const cashInHand = accounts.find((account) => account.id === "1-101-001");
-      if (cashInHand) {
-        state.account_id = cashInHand.id;
-        state.ledgerMode = "cashbook";
-        state.cashBookSource = "new";
-        state.cashBookDateMode = "day";
-        state.from = state.to = today();
-        state.page = 0;
-        void navigate("ledger", false);
-        return;
-      }
-    }
+    const accounts = lookups.accounts.filter((a) => a.status === "A" && (key === "cashbook" ? /^1-(101|106)-/.test(a.id) : a.group_code === group));
     modal(
       report[1],
       "Choose an account to view its recorded ledger.",
@@ -1228,6 +1258,16 @@ function openFinancialReport(key) {
       btn("Close", "close-modal"),
   );
 }
+function profitLossPage(d) {
+ const income=d.income, incomeAccounts=d.income_accounts||[], postedIncome=incomeAccounts.filter(r=>r.group_code!=='304').reduce((sum,r)=>sum+Number(r.posted),0), suzukiPosted=incomeAccounts.filter(r=>r.group_code==='304').reduce((sum,r)=>sum+Number(r.posted),0), gross=Object.values(income).reduce((a,b)=>a+Number(b),0)+postedIncome, groups=new Map();
+ for(const row of d.expenses){const group=groups.get(row.group_code)||{name:row.group_name,rows:[],total:0};group.rows.push(row);group.total+=Number(row.amount);groups.set(row.group_code,group);}
+ const home=groups.get('503')?.total||0, suzukiExpense=groups.get('505')?.total||0, operating=[...groups].filter(([code])=>code!=='503'&&code!=='505').reduce((sum,[,g])=>sum+g.total,0);
+ const line=(label,value)=>`<tr><td>${esc(label)}</td><td class="number">${cash(value)}</td></tr>`;
+ const expenseSection=g=>`<details class="panel profit-account-group" style="margin-top:18px"><summary class="panel-head"><h2>${esc(g.name)}</h2><strong>${cash(g.total)}</strong></summary><div class="table-scroll"><table><tbody>${g.rows.map(r=>line(r.name+' · '+r.id,r.amount)).join('')}</tbody></table></div></details>`;
+ const sections=[...groups].filter(([code])=>code!=='505').map(([,g])=>expenseSection(g)).join('');
+ const serviceDiscounts=Object.fromEntries((d.service_discounts||[]).map(r=>[r.category,Number(r.amount)]));
+ return head('Profit and Loss','Review income and expenses for a day, month or date range.')+`<section class="panel profit-period"><div class="profit-period-bar"><div class="profit-period-heading"><strong>Report period</strong><small>${fmtdate(d.from)} – ${fmtdate(d.to)}</small></div><div class="profit-period-controls"><button type="button" class="btn profit-today" data-action="profit-today">${icon('calendar')}Today</button><label class="profit-month-picker"><span class="sr-only">Month</span><input class="filter" type="month" id="profit-select-month" aria-label="Select month" value="${d.from.slice(0,7)===d.to.slice(0,7)?esc(d.from.slice(0,7)):''}"></label><div class="profit-date-range"><label><span>From</span><input class="filter" type="date" id="filter-from" aria-label="From date" value="${esc(d.from)}"></label><span class="profit-range-dash" aria-hidden="true">–</span><label><span>To</span><input class="filter" type="date" id="filter-to" aria-label="To date" value="${esc(d.to)}"></label></div></div></div></section><div class="note-box warning profit-reconciliation-warning"><strong>Provisional figures — reconciliation required</strong><br>Delivery and Wasooli discounts recorded against clearing accounts are not deducted from these profit totals. Labour bonuses may overlap with posted labour expenses. Loading income and original ledger income need reconciliation before this is a complete profit and loss.</div><div class="metrics"><div class="metric"><span>Gross profit</span><strong>${cash(gross)}</strong></div><div class="metric"><span>Operating expenses</span><strong>${cash(operating)}</strong></div><div class="metric"><span>Net profit before home expenses</span><strong>${cash(gross-operating)}</strong></div><div class="metric"><span>After home expenses</span><strong>${cash(gross-operating-home)}</strong></div></div><section class="panel"><div class="panel-head"><h2>Incoming goods</h2></div><table><tbody>${line('Truck balance',income.truck)}${line('Godown charges',income.godown)}${line('Incoming subtotal',Number(income.truck)+Number(income.godown))}</tbody></table></section><section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Booking goods</h2></div><table><tbody>${line('Commission',income.booking_commission)}${line('Bilty amount',income.booking_bilty)}</tbody></table></section><details class="panel profit-account-group" style="margin-top:18px"><summary class="panel-head"><h2>Income accounts</h2><strong>${cash(postedIncome)}</strong></summary><p class="note" style="padding:0 20px">New app income is included in profit, except Suzuki, which is shown separately. Original ledger income is shown for reconciliation and excluded to avoid counting historical shipments twice.</p><div class="table-scroll"><table><thead><tr><th>Account</th><th class="number">New app</th><th class="number">Original ledger · not included</th></tr></thead><tbody>${incomeAccounts.map(r=>`<tr><td>${esc(r.name)}<small>${esc(r.id)} · ${esc(r.group_name)}</small></td><td class="number">${cash(r.posted)}</td><td class="number">${cash(r.original)}</td></tr>`).join('')}</tbody></table></div></details>${sections}<section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Discounts for reconciliation</h2></div><p class="note" style="padding:0 20px">These clearing-account discounts are not included in profit above. The delivery figure reflects current discounts on deliveries dated in the period and can overlap with Wasooli discounts, which use the collection date.</p><table><tbody>${line('Current discounts on deliveries',d.delivery_discount_current)}${line('Wasooli bilty discounts',d.wasooli_discount)}${line('Wasooli loading discounts',serviceDiscounts.loading||0)}${line('Wasooli Suzuki discounts',serviceDiscounts.suzuki||0)}</tbody></table></section><section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Suzuki statement</h2></div><table><tbody>${line('Suzuki cash received',d.suzuki_received)}${line('Posted Suzuki income',suzukiPosted)}${line('Suzuki expenses',suzukiExpense)}${line('Suzuki income less expenses',Number(d.suzuki_received)+suzukiPosted-suzukiExpense)}</tbody></table></section>${groups.get('505')?expenseSection(groups.get('505')):''}<p class="note">Truck balance = bilty charges − truck delivery amount − labour bonus − munshi bonus − bilty advance. Godown is shown separately. Expenses are posted account activity; Suzuki is shown separately and is not included in the main profit. All cost and expense accounts are listed; expand a group for details. Original ledger income is excluded from the total pending reconciliation with shipments. Income recognition and historical data require reconciliation.</p>`;
+}
 async function financialDetail() {
   const key = state.financialReport,
     report = financialReportCards.find((r) => r[0] === key);
@@ -1240,6 +1280,7 @@ async function financialDetail() {
       to: state.to || today(),
     }),
   );
+  if(key === "profit") return profitLossPage(d);
   listData = d;
   state.page = d.page;
   const balance = ["trial", "balances"].includes(key);
@@ -1308,7 +1349,7 @@ function cashBookView(d) {
   const balance = value => `${cash(Math.abs(value))} ${value >= 0 ? 'Dr' : 'Cr'}`;
   const dateControls=state.cashBookDateMode==='range'?`<label>From <input class="filter" type="date" id="filter-from" aria-label="Start date" value="${esc(d.from)}"></label><label>To <input class="filter" type="date" id="filter-to" aria-label="End date" value="${esc(d.to)}"></label>`:`<label>Day <input class="filter" type="date" id="cash-book-date" aria-label="Cash Book date" value="${esc(d.from)}"></label>`;
   return head('Cash Book', esc(d.account.name) + ' · ' + esc(d.account.id), btn('Print full report','print-page',false,'print') + btn('Export this page','export',false,'download')) +
-    `<section class="panel cash-book"><div class="toolbar"><div><strong>Cash Book</strong><small>${esc(d.account.name)} · ${esc(d.account.id)} · ${d.source==='original'?'Original backup · ' + fmtdate(d.backup_date):'New app entries only'}</small></div><div class="buttons"><select class="filter" id="cash-book-source" aria-label="Cash Book data source"><option value="new" ${d.source==='new'?'selected':''}>New app entries</option><option value="original" ${d.source==='original'?'selected':''}>Original backup</option></select><button type="button" class="btn ${state.cashBookDateMode!=='range'?'primary':''}" data-action="cash-book-day">Single day</button><button type="button" class="btn ${state.cashBookDateMode==='range'?'primary':''}" data-action="cash-book-range">Date range</button><button type="button" class="btn" data-action="cash-book-today">Today</button>${btn('Full history','ledger-all-history')}${dateControls}</div></div><div class="cash-book-opening cash-book-summary"><span>Opening balance<strong>${balance(d.opening)}</strong></span><span>Total receipts / debit<strong>${cash(d.debit)}</strong></span><span>Total payments / credit<strong>${cash(d.credit)}</strong></span><span>Net movement<strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance<strong>${balance(d.closing)}</strong></span></div><div class="table-scroll"><table><thead><tr><th>S.No</th><th>Date</th><th>Voucher no.</th><th>Particular</th><th class="number">Receipts / debit</th><th class="number">Payments / credit</th><th class="number">Balance</th></tr></thead><tbody>${d.rows.map((r,i)=>`<tr data-cash-book-row="${esc(r.reference||r.row_id)}"><td>${d.page*d.page_size+i+1}</td><td>${fmtdate(r.dated)}</td><td>${esc(r.reference||r.kind||'—')}</td><td><div class="cash-book-particular"><span>${esc(r.memo||'—')}</span><button type="button" class="icon-btn" data-action="cash-book-entry" data-source="${esc(r.source)}" data-account-id="${esc(d.account.id)}" data-row-id="${r.row_id}" aria-label="View details for ${esc(r.reference||r.kind||'cash-book entry')}" title="View details">${icon('eye')}</button></div></td><td class="number">${r.debit?cash(r.debit):'—'}</td><td class="number">${r.credit?cash(r.credit):'—'}</td><td class="number">${balance(r.balance)}</td></tr>`).join('')}</tbody></table></div>${!d.rows.length?empty('No recorded transactions in this date range.'):''}<div class="cash-book-totals"><span>Total receipts / debit <strong>${cash(d.debit)}</strong></span><span>Total payments / credit <strong>${cash(d.credit)}</strong></span><span>Net movement <strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance <strong>${balance(d.closing)}</strong></span></div>${pagination(d)}</section><p class="note cash-book-note">${d.source==='original'?'Original backup entries only. New app vouchers are shown separately. Historical balances require reconciliation.':'New app vouchers only. Opening balance excludes the original backup for imported accounts.'}</p>`;
+    `<section class="panel cash-book"><div class="toolbar"><div><strong>Cash Book</strong><small>${esc(d.account.name)} · ${esc(d.account.id)} · ${d.source==='original'?'Original backup · ' + fmtdate(d.backup_date):'New app entries only'}</small></div><div class="buttons"><select class="filter" id="cash-book-account" aria-label="Cash Book account">${lookups.accounts.filter(account=>account.status==='A'&&/^1-(101|106)-/.test(account.id)).map(account=>`<option value="${esc(account.id)}" ${account.id===d.account.id?'selected':''}>${esc(account.name)} · ${esc(account.id)}</option>`).join('')}</select><select class="filter" id="cash-book-source" aria-label="Cash Book data source"><option value="new" ${d.source==='new'?'selected':''}>New app entries</option><option value="original" ${d.source==='original'?'selected':''}>Original backup</option></select><button type="button" class="btn ${state.cashBookDateMode!=='range'?'primary':''}" data-action="cash-book-day">Single day</button><button type="button" class="btn ${state.cashBookDateMode==='range'?'primary':''}" data-action="cash-book-range">Date range</button><button type="button" class="btn" data-action="cash-book-today">Today</button>${btn('Full history','ledger-all-history')}${dateControls}</div></div><div class="cash-book-opening cash-book-summary"><span>Opening balance<strong>${balance(d.opening)}</strong></span><span>Total receipts / debit<strong>${cash(d.debit)}</strong></span><span>Total payments / credit<strong>${cash(d.credit)}</strong></span><span>Net movement<strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance<strong>${balance(d.closing)}</strong></span></div><div class="table-scroll"><table><thead><tr><th>S.No</th><th>Date</th><th>Voucher no.</th><th>Particular</th><th class="number">Receipts / debit</th><th class="number">Payments / credit</th><th class="number">Balance</th></tr></thead><tbody>${d.rows.map((r,i)=>`<tr data-cash-book-row="${esc(r.reference||r.row_id)}"><td>${d.page*d.page_size+i+1}</td><td>${fmtdate(r.dated)}</td><td>${esc(r.reference||r.kind||'—')}</td><td><div class="cash-book-particular"><span>${esc(r.memo||'—')}</span><button type="button" class="icon-btn" data-action="cash-book-entry" data-source="${esc(r.source)}" data-account-id="${esc(d.account.id)}" data-row-id="${r.row_id}" aria-label="View details for ${esc(r.reference||r.kind||'cash-book entry')}" title="View details">${icon('eye')}</button></div></td><td class="number">${r.debit?cash(r.debit):'—'}</td><td class="number">${r.credit?cash(r.credit):'—'}</td><td class="number">${balance(r.balance)}</td></tr>`).join('')}</tbody></table></div>${!d.rows.length?empty('No recorded transactions in this date range.'):''}<div class="cash-book-totals"><span>Total receipts / debit <strong>${cash(d.debit)}</strong></span><span>Total payments / credit <strong>${cash(d.credit)}</strong></span><span>Net movement <strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance <strong>${balance(d.closing)}</strong></span></div>${pagination(d)}</section><p class="note cash-book-note">${d.source==='original'?'Original backup entries only. New app vouchers are shown separately. Historical balances require reconciliation.':'New app vouchers only. Opening balance excludes the original backup for imported accounts.'}</p>`;
 }
 async function showCashBookEntry(source,accountId,rowId) {
  const d=await api('cash_book_entry',null,{source,account_id:accountId,row_id:rowId});
@@ -2062,7 +2103,7 @@ function voucherForm(kind = "RV") {
   );
 }
 function voucherLine(n) {
-  return `<div class="bilty-card voucher-line" data-line="${n}" style="padding:14px"><div class="form-grid three">${field("account_" + n, "Account *", "", "text", 'list="account-options" required placeholder="Type account name…"')}${field("debit_" + n, "Debit (Rs)", "0", "number", 'min="0" step="0.01"')}${field("credit_" + n, "Credit (Rs)", "0", "number", 'min="0" step="0.01"')}</div>${n > 1 ? `<button type="button" class="link" data-action="remove-voucher-line" style="margin-top:10px">Remove line</button>` : ""}</div>`;
+  return `<div class="bilty-card voucher-line" data-line="${n}" style="padding:14px"><div class="form-grid three">${field("account_" + n, "Account *", "", "text", 'data-account-picker required autocomplete="off" placeholder="Search account name or code…"')}${field("debit_" + n, "Debit (Rs)", "0", "number", 'min="0" step="0.01"')}${field("credit_" + n, "Credit (Rs)", "0", "number", 'min="0" step="0.01"')}</div>${n > 1 ? `<button type="button" class="link" data-action="remove-voucher-line" style="margin-top:10px">Remove line</button>` : ""}</div>`;
 }
 async function showVoucher(id) {
   let v = await api("voucher", null, { id });
@@ -3139,6 +3180,21 @@ async function action(name, el) {
     case "financial-dashboard":
       await navigate("financial-reports");
       break;
+    case "expense-category":
+      if (el.closest('.sidebar')) toggleMenu(false);
+      state.expenseCategory=el.dataset.category;state.from=state.to=today();state.page=0;
+      await navigate("expense-category", false);
+      break;
+    case "profit-today":
+      state.from=state.to=today();await render();break;
+    case "profit-month":
+      state.to=today();state.from=state.to.slice(0,7)+'-01';await render();break;
+    case "expense-category-today":
+      state.from=state.to=today();await render();
+      break;
+    case "expense-category-history":
+      state.from=session.history_start||"2017-10-28";state.to=today();await render();
+      break;
     case "financial-report":
       if (el.closest('.sidebar')) toggleMenu(false);
       openFinancialReport(el.dataset.report);
@@ -3407,8 +3463,8 @@ async function action(name, el) {
       state.account_id = el.dataset.id;
       state.ledgerMode = el.dataset.ledgerMode || "";
       if(state.ledgerMode === "cashbook"){state.cashBookSource = "new";state.cashBookDateMode='day';}
-      state.from = state.ledgerMode === "cashbook" ? today() : recentHistoryStart();
-      state.to = today();
+      state.from = el.dataset.from || (state.ledgerMode === "cashbook" ? today() : recentHistoryStart());
+      state.to = el.dataset.to || today();
       state.page = 0;
       navigate("ledger", false);
       break;
@@ -3542,6 +3598,11 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   let t = e.target;
+  if(t.id==='profit-select-month'){
+    const match=/^(\d{4})-(\d{2})$/.exec(t.value);if(!match)return;
+    const year=Number(match[1]),month=Number(match[2]);if(year<100||month<1||month>12)return;
+    const last=new Date(Date.UTC(year,month,0)).getUTCDate();state.from=`${match[1]}-${match[2]}-01`;state.to=`${match[1]}-${match[2]}-${String(last).padStart(2,'0')}`;state.page=0;render();return;
+  }
   if(t.id==='cash-book-date'){
     state.from=state.to=t.value||today();state.page=0;render();return;
   }
@@ -3563,6 +3624,7 @@ document.addEventListener("change", (e) => {
   }
   const changes = {
     "cash-book-source": "cashBookSource",
+    "cash-book-account": "account_id",
     "archive-table": "archiveTable",
     "customer-group": "group",
     "filter-from": "from",
@@ -3574,7 +3636,7 @@ document.addEventListener("change", (e) => {
   };
   if (changes[t.id]) {
     state[changes[t.id]] = t.value;
-    if(state.view==='ledger'&&state.ledgerMode==='cashbook'&&state.from&&state.to&&state.from>state.to){if(t.id==='filter-from')state.to=state.from;else if(t.id==='filter-to')state.from=state.to;}
+    if(((state.view==='ledger'&&state.ledgerMode==='cashbook')||state.view==='expense-category'||(state.view==='financial-detail'&&state.financialReport==='profit'))&&state.from&&state.to&&state.from>state.to){if(t.id==='filter-from')state.to=state.from;else if(t.id==='filter-to')state.from=state.to;}
     state.page = 0;
     render();
   }

@@ -5408,3 +5408,63 @@ html[dir="rtl"] .wasooli-customer.wasooli-selected { box-shadow:inset -4px 0 #08
  .account-ledger-transactions tbody td:nth-child(10)::before { content: 'Balance'; }
  .account-ledger-transactions tbody td:nth-child(4) { grid-column: 1 / -1; }
 }
+
+.themed-dropdown { position:fixed; z-index:10000; display:flex; flex-direction:column; overflow:hidden; padding:6px; border:1px solid #cfe2d8; border-radius:12px; background:#fff; box-shadow:0 14px 35px rgba(23,61,47,.18); color:#24493e; }
+.themed-dropdown-search { width:100%; min-height:42px; margin:0 0 6px; padding:8px 12px; border:1px solid #cfe2d8; border-radius:8px; color:#24493e; background:#fff; font:inherit; }
+.themed-dropdown-list { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.themed-dropdown-option { display:block; width:100%; padding:11px 12px; border:0; border-radius:8px; background:transparent; color:#24493e; text-align:start; font:inherit; cursor:pointer; }
+.themed-dropdown-option:hover,.themed-dropdown-option:focus-visible { background:#eef8f2; outline:2px solid #8ccbb5; outline-offset:-2px; }
+.themed-dropdown-option[aria-current="true"] { background:#e5f4ec; font-weight:700; }
+.themed-dropdown-option:disabled { color:#a0b1a8; cursor:not-allowed; }
+.themed-dropdown-empty { padding:12px; color:#718a7e; }
+.admin-expense-categories { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-top:18px; }
+.admin-expense-categories div { display:flex; flex-direction:column; gap:5px; padding:14px; border:1px solid #dcebe2; border-radius:10px; background:#f5faf7; }
+.admin-expense-categories span,.admin-expense-categories small { color:#688579; }
+.admin-expense-categories strong { color:#087d6c; font-size:20px; }
+
+.theme-calendar { position:fixed; z-index:10001; padding:14px; border:1px solid #d1e5da; border-radius:15px; background:#fff; color:#24493e; box-shadow:0 16px 40px rgba(23,61,47,.2); }
+.theme-calendar-header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+.theme-calendar-arrow { width:36px; height:36px; border:0; border-radius:9px; background:#f0f7f3; color:#087f75; font-size:24px; cursor:pointer; }
+.theme-calendar-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center; }
+.theme-calendar-weekdays { margin-bottom:5px; color:#718a7e; font-size:11px; font-weight:700; }
+.theme-calendar-day { aspect-ratio:1; min-width:0; border:0; border-radius:9px; background:transparent; color:#24493e; font:inherit; cursor:pointer; }
+.theme-calendar-day:hover,.theme-calendar-day:focus-visible { background:#e8f5ee; outline:2px solid #8ccbb5; outline-offset:-2px; }
+.theme-calendar-day.is-today { box-shadow:inset 0 0 0 1px #69b69a; }
+.theme-calendar-day.is-selected { background:#087f75; color:#fff; font-weight:700; }
+.theme-calendar-day:disabled,.theme-calendar-footer button:disabled { opacity:.35; cursor:not-allowed; }
+.theme-calendar-footer { display:flex; justify-content:space-between; margin-top:12px; border-top:1px solid #e2eee7; padding-top:10px; }
+.theme-calendar-footer button { padding:7px 10px; border:0; border-radius:8px; background:#f0f7f3; color:#087f75; font:inherit; font-weight:700; cursor:pointer; }
+.theme-calendar-year { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:10px; color:#688579; font-size:12px; }
+.theme-calendar-year input { width:88px; min-height:34px; padding:5px 8px; border:1px solid #d1e5da; border-radius:8px; color:#24493e; background:#fff; font:inherit; }
+
+#transfer-destination:not([hidden]) { display: flex; align-items: end; gap: 12px; min-width: 0; }
+#transfer-destination .field { flex: 1; min-width: 0; }
+#transfer-destination .transfer-swap { flex: 0 0 auto; min-height: 48px; white-space: nowrap; }
+@media (max-width: 480px) { #transfer-destination .transfer-swap span { display: none; } }
+
+.profit-month-picker { display: inline-flex; align-items: center; gap: 8px; color: var(--muted, #728b83); font-weight: 600; }
+
+.theme-calendar-month-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+.theme-calendar-month { min-height:44px; border:0; border-radius:9px; background:#f5faf7; color:#24493e; font:inherit; font-weight:600; cursor:pointer; }
+.theme-calendar-month:hover,.theme-calendar-month:focus-visible { background:#e8f5ee; outline:2px solid #8ccbb5; outline-offset:-2px; }
+.theme-calendar-month.is-selected { background:#087f75; color:#fff; }
+.theme-calendar-month:disabled { opacity:.35; cursor:not-allowed; }
+.profit-period .toolbar { gap:14px; flex-wrap:wrap; }
+.profit-period .toolbar > .buttons { flex-wrap:wrap; align-items:center; gap:10px; }
+.profit-month-picker input { min-width:0; }
+@media(max-width:700px) { .profit-period .toolbar > .buttons { width:100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } .profit-period .toolbar > .buttons > input { width:100%; min-width:0; } .profit-month-picker { grid-column:1/-1; justify-content:space-between; } .profit-period .toolbar > .buttons > span { display:none; } }
+
+.profit-period { margin-bottom:20px; }
+.profit-period-bar { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:20px 24px; flex-wrap:wrap; }
+.profit-period-heading { display:grid; gap:4px; min-width:150px; }
+.profit-period-heading strong { color:#1b3934; font-size:15px; }
+.profit-period-heading small { color:#758f85; font-size:12px; }
+.profit-period-controls { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:10px; min-width:0; }
+.profit-period-controls .filter,.profit-period-controls .btn { min-height:48px; }
+.profit-today { display:inline-flex; align-items:center; gap:8px; }
+.profit-today svg { width:17px; height:17px; }
+.profit-date-range { display:flex; align-items:center; gap:8px; padding:4px 6px; border:1px solid #e0ebe6; border-radius:12px; background:#f7faf8; }
+.profit-date-range label { display:flex; align-items:center; gap:6px; color:#6e8a7e; font-size:12px; font-weight:700; }
+.profit-date-range .filter { min-height:40px; background:#fff; }
+.profit-range-dash { color:#8ca39a; }
+@media(max-width:700px) { .profit-period-bar { padding:16px; gap:14px; } .profit-period-controls { width:100%; justify-content:stretch; display:grid; grid-template-columns:auto minmax(0,1fr); } .profit-month-picker { grid-column:auto; display:block; } .profit-month-picker input { width:100%; } .profit-date-range { grid-column:1/-1; width:100%; } .profit-date-range label { flex:1; min-width:0; display:grid; gap:4px; } .profit-date-range .filter { width:100%; min-width:0; } .profit-range-dash { align-self:end; padding-bottom:10px; } }

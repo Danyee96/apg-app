@@ -23,7 +23,7 @@ try {
   if((int)($_SERVER['CONTENT_LENGTH']??0)>200000)fail('Request too large.',413);
   $p=json_decode(file_get_contents('php://input'),true,64,JSON_THROW_ON_ERROR);if(!is_array($p))fail('Invalid request.');
  }elseif($method!=='GET')fail('Method not allowed.',405);
- migrate_access();migrate_areas();migrate_temporary_customers();migrate_incoming_approvals();migrate_incoming_bonuses();migrate_delivery_edits();migrate_delivery_approvals();migrate_delivery_cash();migrate_goods_catalog();migrate_goods_names();migrate_service_advances();migrate_service_refunds();migrate_delivery_unified();migrate_service_advance_account();migrate_delivery_customer_collections();migrate_delivery_last_receipts();migrate_operator_cash();migrate_labour_advances();migrate_delivery_expenses();migrate_wasooli();
+ migrate_access();migrate_areas();migrate_temporary_customers();migrate_incoming_approvals();migrate_incoming_bonuses();migrate_delivery_edits();migrate_delivery_approvals();migrate_delivery_cash();migrate_goods_catalog();migrate_goods_names();migrate_service_advances();migrate_service_refunds();migrate_delivery_unified();migrate_service_advance_account();migrate_easypaisa_account();migrate_delivery_customer_collections();migrate_delivery_last_receipts();migrate_operator_cash();migrate_labour_advances();migrate_delivery_expenses();migrate_wasooli();
  $current=current_user();
  $hasUser=(bool)one('SELECT id FROM users LIMIT 1');
  if($action==='session'&&$method==='GET')response(['setup'=>!$hasUser,'user'=>$current['username']??null,'profile'=>$current?public_user($current):null,'permissions'=>$current?effective_permissions($current):[],'csrf'=>$_SESSION['csrf'],'backup_date'=>one("SELECT value FROM meta WHERE key='backup_date'")['value']??'2026-10-31','history_start'=>one("SELECT value FROM meta WHERE key='history_start'")['value']??'2017-10-28']);
@@ -46,6 +46,11 @@ try {
  if($method==='GET')session_write_close();
  access_routes($action,$method,$p??[],$current);
  authorize_action($action,$method,$p??[],$current);
+ if($action==='expense_category_ledger'&&$method==='GET'){
+  $category=text($_GET,'category',20,true);$from=day(['dated'=>$_GET['from']??date('Y-m-d')]);$to=day(['dated'=>$_GET['to']??date('Y-m-d')]);if($from>$to)fail('Start date must be before end date.');
+  $accounts=query("SELECT a.id,a.name,a.group_name,COALESCE(SUM(l.debit),0) debit,COALESCE(SUM(l.credit),0) credit FROM accounts a LEFT JOIN (SELECT account_id,dated,debit,credit FROM historical_ledger UNION ALL SELECT vl.account_id,v.dated,vl.debit,vl.credit FROM voucher_lines vl JOIN vouchers v ON v.id=vl.voucher_id) l ON l.account_id=a.id AND l.dated>=? AND l.dated<=? WHERE a.id LIKE '5-%' AND a.group_code=? GROUP BY a.id ORDER BY a.name COLLATE NOCASE,a.id",[$from,$to,$category]);
+  if(!$accounts)throw new InvalidArgumentException('Choose an expense category.');response(['category'=>$category,'name'=>$accounts[0]['group_name'],'from'=>$from,'to'=>$to,'accounts'=>$accounts]);
+ }
  if($action==='customer_goods_ledger'&&$method==='GET')response(customer_ledger_query($_GET));
  if($action==='delivery_customer_dues'){if($method!=='POST')fail('Method not allowed.',405);response(delivery_customer_dues($p));}
  temporary_customer_routes($action,$method,$p??[],$current);
@@ -66,7 +71,7 @@ try {
   $finance=can_access($current,'ledger.view')||can_access($current,'vouchers.view');
   $customers=can_access($current,'customers.view');
   $goods=can_access($current,'incoming.edit')||can_access($current,'booking.edit')||can_access($current,'incoming.create')||can_access($current,'booking.create')||can_access($current,'deliveries.create');
-  $select=$customers||can_access($current,'ledger.view')?'id,name,customer,group_code,status,temporary,mobile,phone,address,area':"id,name,customer,group_code,status,temporary,'' mobile,'' phone,'' address,'' area";
+  $select=$customers||can_access($current,'ledger.view')?'id,name,customer,group_code,group_name,status,temporary,mobile,phone,address,area':"id,name,customer,group_code,group_name,status,temporary,'' mobile,'' phone,'' address,'' area";
   $stationAccess=can_access($current,'overview.view')||can_access($current,'incoming.view')||can_access($current,'booking.view')||can_access($current,'deliveries.view')||can_access($current,'settings.view');
   response(['expense_accounts'=>operator_cash_allowed($current)?query("SELECT id,name FROM accounts WHERE status='A' AND id LIKE '5-%' ORDER BY name,id"):[],'cash_accounts'=>($current['role']==='super_admin'||can_submit_delivery_cash($current))?query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id"):[],'refund_operators'=>$current['role']==='super_admin'?query("SELECT id,username,full_name FROM users WHERE role='operations' AND active=1 ORDER BY full_name,username"):[],'goods_catalog'=>$goods||$customers||$stationAccess||$current['role']==='super_admin'?goods_catalog():['categories'=>[],'subcategories'=>[]],'stations'=>$stationAccess?query('SELECT * FROM stations ORDER BY name'):[],'accounts'=>($finance||$customers||$goods)?query('SELECT '.$select.' FROM accounts'.($finance?'':' WHERE customer=1').' ORDER BY name COLLATE NOCASE'):[],'areas'=>($customers||can_access($current,'incoming.view')||can_access($current,'booking.view'))?workspace_areas():[]]);
  }
@@ -309,8 +314,19 @@ try {
   response(['source'=>'New app','account_id'=>$accountId,'voucher'=>$voucher,'delivery'=>$delivery,'items'=>$items,'receipts'=>$receipts]);
  }
  if($action==='financial_report'&&$method==='GET'){
-  $report=text($_GET,'report',24,true);if(!in_array($report,['trial','balances','daybook','journal','vouchers'],true))fail('Choose an available report.');
+  $report=text($_GET,'report',24,true);if(!in_array($report,['trial','balances','daybook','journal','vouchers','profit'],true))fail('Choose an available report.');
   $from=day(['dated'=>$_GET['from']??one("SELECT value FROM meta WHERE key='history_start'")['value']??'2017-10-28']);$to=day(['dated'=>$_GET['to']??date('Y-m-d')]);if($from>$to)fail('Start date must be before end date.');
+  if($report==='profit'){
+   $shipments=query("SELECT s.kind,s.truck_amount,s.commission,s.labour_bonus,s.munshi_bonus,COALESCE(SUM(i.bilty_amount),0) bilty,COALESCE(SUM(i.godown),0) godown,COALESCE(SUM(i.advance),0) advance FROM shipments s LEFT JOIN items i ON i.shipment_id=s.id WHERE s.dated>=? AND s.dated<=? AND s.reference NOT LIKE 'OPENING-%' GROUP BY s.id",[$from,$to]);
+   $income=['truck'=>0,'godown'=>0,'booking_commission'=>0,'booking_bilty'=>0];foreach($shipments as $row){if($row['kind']==='incoming'){$income['truck']+=(int)$row['bilty']-(int)$row['truck_amount']-(int)$row['labour_bonus']-(int)$row['munshi_bonus']-(int)$row['advance'];$income['godown']+=(int)$row['godown'];}elseif($row['kind']==='booking'){$income['booking_commission']+=(int)$row['commission'];$income['booking_bilty']+=(int)$row['bilty'];}}
+   $expenses=query("SELECT a.id,a.name,a.group_code,a.group_name,COALESCE(SUM(e.debit-e.credit),0) amount FROM accounts a LEFT JOIN (SELECT account_id,dated,debit,credit FROM historical_ledger UNION ALL SELECT l.account_id,v.dated,l.debit,l.credit FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id) e ON e.account_id=a.id AND e.dated>=? AND e.dated<=? WHERE (a.id LIKE '4-%' OR a.id LIKE '5-%') GROUP BY a.id ORDER BY a.group_code,a.name COLLATE NOCASE,a.id",[$from,$to]);
+   $incomeAccounts=query("SELECT a.id,a.name,a.group_code,a.group_name,COALESCE(SUM(CASE WHEN e.source='new' THEN e.credit-e.debit ELSE 0 END),0) posted,COALESCE(SUM(CASE WHEN e.source='original' THEN e.credit-e.debit ELSE 0 END),0) original FROM accounts a LEFT JOIN (SELECT account_id,dated,debit,credit,'original' source FROM historical_ledger UNION ALL SELECT l.account_id,v.dated,l.debit,l.credit,'new' source FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id) e ON e.account_id=a.id AND e.dated>=? AND e.dated<=? WHERE a.id LIKE '3-%' GROUP BY a.id ORDER BY a.group_code,a.name COLLATE NOCASE,a.id",[$from,$to]);
+   $suzuki=(int)(one('SELECT COALESCE(SUM(l.suzuki_received),0) amount FROM delivery_cash_receipt_lines l JOIN delivery_cash_receipts r ON r.id=l.receipt_id WHERE r.dated>=? AND r.dated<=?',[$from,$to])['amount']??0);
+   $deliveryDiscount=(int)(one("SELECT COALESCE(SUM(di.discount),0) amount FROM delivery_items di JOIN deliveries d ON d.id=di.delivery_id WHERE d.dated>=? AND d.dated<=? AND d.reference NOT LIKE 'OPENING-%'",[$from,$to])['amount']??0);
+   $wasooliDiscount=(int)(one('SELECT COALESCE(SUM(w.amount),0) amount FROM wasooli_discounts w JOIN wasooli_collections c ON c.id=w.collection_id WHERE c.dated>=? AND c.dated<=?',[$from,$to])['amount']??0);
+   $serviceDiscounts=query('SELECT w.category,COALESCE(SUM(w.amount),0) amount FROM wasooli_service_discounts w JOIN wasooli_collections c ON c.id=w.collection_id WHERE c.dated>=? AND c.dated<=? GROUP BY w.category',[$from,$to]);
+   response(['report'=>'profit','from'=>$from,'to'=>$to,'income'=>$income,'expenses'=>$expenses,'income_accounts'=>$incomeAccounts,'suzuki_received'=>$suzuki,'delivery_discount_current'=>$deliveryDiscount,'wasooli_discount'=>$wasooliDiscount,'service_discounts'=>$serviceDiscounts]);
+  }
   $until=(new DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d');
   $entries="SELECT account_id,dated,kind,reference,memo,debit,credit,source_rowid row_id,'Original' source FROM historical_ledger UNION ALL SELECT l.account_id,v.dated,v.kind,v.reference,v.memo,l.debit,l.credit,l.id row_id,'New app' source FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id";
   if(in_array($report,['trial','balances'],true)){

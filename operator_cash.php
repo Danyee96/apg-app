@@ -43,8 +43,10 @@ function migrate_admin_expenses(): void {
 function admin_expenses_list(array $p): array {
  $args=[];$where=' WHERE 1=1';$search=text($p,'search',120);if($search!==''){$pattern='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$search).'%';$where.=" AND (e.title LIKE ? ESCAPE '\\' OR e.notes LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR x.name LIKE ? ESCAPE '\\')";array_push($args,$pattern,$pattern,$pattern,$pattern);}
  $where.=rangeWhere('e.dated',$args);$from='admin_expenses e JOIN accounts c ON c.id=e.cash_account_id JOIN accounts x ON x.id=e.expense_account_id JOIN users u ON u.id=e.actor_id';
- $result=paged($from,$where,$args,'e.*,c.name paid_from,x.name expense_account,u.username,u.full_name','e.dated DESC,e.id DESC');$result['amount']=(int)(one('SELECT COALESCE(SUM(e.amount),0) amount FROM '.$from.$where,$args)['amount']??0);
- $result['cash_accounts']=query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id");$result['expense_accounts']=query("SELECT id,name FROM accounts WHERE status='A' AND id LIKE '5-%' ORDER BY name COLLATE NOCASE,id");return $result;
+ $category=text($p,'category',20);if($category!==''){$where.=' AND x.group_code=?';$args[]=$category;}
+ $result=paged($from,$where,$args,'e.*,c.name paid_from,x.name expense_account,x.group_code,x.group_name,u.username,u.full_name','e.dated DESC,e.id DESC');$result['amount']=(int)(one('SELECT COALESCE(SUM(e.amount),0) amount FROM '.$from.$where,$args)['amount']??0);
+ $result['category_totals']=query('SELECT x.group_code,x.group_name,COUNT(*) entries,SUM(e.amount) amount FROM '.$from.$where.' GROUP BY x.group_code,x.group_name ORDER BY x.group_code',$args);
+ $result['cash_accounts']=query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id");$result['expense_accounts']=query("SELECT id,name,group_code,group_name FROM accounts WHERE status='A' AND id LIKE '5-%' ORDER BY name COLLATE NOCASE,id");return $result;
 }
 function admin_expense_save(array $p,array $user): array {
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid expense request key.');$hash=shipment_version($p);
@@ -52,6 +54,17 @@ function admin_expense_save(array $p,array $user): array {
   $amount=money($p,'amount');if(!$amount)throw new InvalidArgumentException('Expense amount must be greater than zero.');$dated=empty($p['dated'])?date('Y-m-d'):day($p);if($dated>date('Y-m-d'))throw new InvalidArgumentException('Expense date cannot be in the future.');$title=text($p,'title',150,true);$notes=text($p,'notes',1000);$cash=text($p,'cash_account_id',40,true);$expense=text($p,'expense_account_id',40,true);
   if(!one("SELECT id FROM accounts WHERE id=? AND status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%')",[$cash]))throw new InvalidArgumentException('Choose an active cash or bank account.');if(!one("SELECT id FROM accounts WHERE id=? AND status='A' AND id LIKE '5-%'",[$expense]))throw new InvalidArgumentException('Choose an active expense account.');
   $voucher=delivery_system_voucher('PV',$dated,'Admin expense · '.$title,[[$expense,$amount,0],[$cash,0,$amount]]);run('INSERT INTO admin_expenses(request_key,request_hash,actor_id,dated,title,notes,amount,cash_account_id,expense_account_id,voucher_id) VALUES(?,?,?,?,?,?,?,?,?,?)',[$key,$hash,$user['id'],$dated,$title,$notes,$amount,$cash,$expense,$voucher]);$id=(int)db()->lastInsertId();audit('recorded admin expense','admin_expense',$id);return ['id'=>$id];});
+}
+function account_transfer_save(array $p,array $user): array {
+ $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid transfer request key.');$hash=shipment_version($p);
+ return transaction(function()use($p,$user,$key,$hash){
+  run("CREATE TABLE IF NOT EXISTS account_transfers(id INTEGER PRIMARY KEY AUTOINCREMENT,request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,actor_id INTEGER NOT NULL REFERENCES users(id),source_account_id TEXT NOT NULL REFERENCES accounts(id),destination_account_id TEXT NOT NULL REFERENCES accounts(id),amount INTEGER NOT NULL CHECK(amount>0),voucher_id INTEGER NOT NULL UNIQUE REFERENCES vouchers(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+  $old=one('SELECT * FROM account_transfers WHERE request_key=?',[$key]);if($old){if((int)$old['actor_id']!==(int)$user['id']||!hash_equals($old['request_hash'],$hash))throw new RuntimeException('This transfer request was already used for different values.',409);return ['id'=>$old['id'],'replayed'=>true];}
+  $source=text($p,'cash_account_id',40,true);$destination=text($p,'destination_account_id',40,true);$amount=money($p,'amount');if($amount<=0)throw new InvalidArgumentException('Transfer amount must be greater than zero.');if($source===$destination)throw new InvalidArgumentException('Choose different source and destination accounts.');
+  foreach([$source,$destination] as $id)if(!one("SELECT id FROM accounts WHERE id=? AND status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%')",[$id]))throw new InvalidArgumentException('Choose active cash or bank accounts.');
+  $notes=text($p,'notes',1000);$memo='Account transfer · '.$source.' → '.$destination.($notes!==''?' · '.$notes:'');$voucher=delivery_system_voucher('JV',date('Y-m-d'),$memo,[[$destination,$amount,0],[$source,0,$amount]]);
+  run('INSERT INTO account_transfers(request_key,request_hash,actor_id,source_account_id,destination_account_id,amount,voucher_id) VALUES(?,?,?,?,?,?,?)',[$key,$hash,$user['id'],$source,$destination,$amount,$voucher]);$id=(int)db()->lastInsertId();audit('recorded account transfer','account_transfer',$id);return ['id'=>$id];
+ });
 }
 function migrate_labour_advances(): void {
  if(one("SELECT value FROM meta WHERE key='labour_advances_version'")){migrate_labour_clearances();return;}
@@ -251,6 +264,7 @@ function operator_cash_entries_cte(): string {
    COALESCE((SELECT SUM(wd.amount) FROM wasooli_discounts wd JOIN wasooli_collections wc ON wc.id=wd.collection_id WHERE wc.operator_entry_id=e.id),0) bilty_discount,
    COALESCE((SELECT SUM(wd.amount) FROM wasooli_service_discounts wd JOIN wasooli_collections wc ON wc.id=wd.collection_id WHERE wc.operator_entry_id=e.id AND wd.category='loading'),0) loading_discount,
    COALESCE((SELECT SUM(wd.amount) FROM wasooli_service_discounts wd JOIN wasooli_collections wc ON wc.id=wd.collection_id WHERE wc.operator_entry_id=e.id AND wd.category='suzuki'),0) suzuki_discount,
+   COALESCE((SELECT SUM(di.discount) FROM delivery_items di WHERE di.delivery_id=COALESCE(g.source_delivery_id,(SELECT delivery_id FROM delivery_cash_receipts WHERE id=e.receipt_id))),0) delivery_discount,
    g.source_delivery_id,g.source_request_key,g.member_count,
    SUM(CASE WHEN e.kind='collection' THEN g.group_amount ELSE -g.group_amount END) OVER(ORDER BY e.id ROWS UNBOUNDED PRECEDING) running_balance
   FROM grouped g JOIN operator_cash_entries e ON e.id=g.anchor_id LEFT JOIN deliveries d ON d.id=g.source_delivery_id JOIN users u ON u.id=e.actor_id
@@ -330,10 +344,11 @@ function daily_labour_expense(array $p): array {
  return ['dated'=>$date,'loading'=>$loading,'suzuki'=>$suzuki,'half_suzuki'=>$half,'labour_bonus'=>$bonus,'quantity'=>$quantity,'shah_g'=>$shahG,'gross'=>$gross,'advances_total'=>$advancesTotal,'total'=>$gross-$advancesTotal,'deliveries'=>$deliveries,'incoming'=>$incoming,'advances'=>$advances];
 }
 function operator_cash_routes(string $action,string $method,array $p,array $user): void {
- if(in_array($action,['admin_expenses','save_admin_expense','labour_clearance_summary','save_labour_clearance','save_labour_payable_reset'],true)){
+ if(in_array($action,['admin_expenses','save_admin_expense','save_account_transfer','labour_clearance_summary','save_labour_clearance','save_labour_payable_reset'],true)){
   if($user['role']!=='super_admin')fail('Only the super admin can manage admin expenses.',403);
   if($action==='admin_expenses'&&$method==='GET')response(admin_expenses_list($_GET));
   if($action==='save_admin_expense'&&$method==='POST')response(admin_expense_save($p,$user),201);
+  if($action==='save_account_transfer'&&$method==='POST')response(account_transfer_save($p,$user),201);
   if($action==='labour_clearance_summary'&&$method==='GET')response(labour_clearance_summary());
   if($action==='save_labour_clearance'&&$method==='POST')response(labour_clearance_save($p,$user),201);
   if($action==='save_labour_payable_reset'&&$method==='POST')response(labour_payable_reset_save($p,$user),201);

@@ -1,5 +1,19 @@
 <?php
 declare(strict_types=1);
+function migrate_easypaisa_account(): void {
+ if(one("SELECT value FROM meta WHERE key='easypaisa_account_version'"))return;
+ transaction(function(){
+  if(one("SELECT value FROM meta WHERE key='easypaisa_account_version'"))return;
+  $account=one("SELECT id FROM accounts WHERE id LIKE '1-106-%' AND LOWER(TRIM(name)) IN ('easypaisa','easy paisa') ORDER BY id LIMIT 1");
+  if(!$account){
+   $next=(int)(one("SELECT MAX(CAST(SUBSTR(id,7) AS INTEGER)) n FROM accounts WHERE id LIKE '1-106-%'")['n']??0)+1;
+   do{$id='1-106-'.str_pad((string)$next++,3,'0',STR_PAD_LEFT);}while(one('SELECT id FROM accounts WHERE id=?',[$id]));
+   run("INSERT INTO accounts(id,name,group_code,group_name,customer) VALUES(?,'Easypaisa','106','CASH AT BANK',0)",[$id]);
+   audit('created','account',$id);
+  }else $id=$account['id'];
+  run("INSERT INTO meta(key,value) VALUES('easypaisa_account_version',?)",[$id]);
+ });
+}
 function unified_accounts(): void {
  foreach(['BILTY'=>'Bilty','LOADING'=>'Loading','SUZUKI'=>'Suzuki','LEGACY-SERVICE'=>'Legacy combined service'] as $key=>$name){
   run("INSERT OR IGNORE INTO accounts(id,name,group_code,group_name,customer) VALUES(?,?, 'SYS-DELIVERY','DELIVERY CONTROLS',0)",['SYS-'.$key.'-CLEARING',$name.' charges clearing']);

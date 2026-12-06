@@ -24,5 +24,14 @@ def check(base,database,password):
  assert admin.call('ledger',params={'account_id':expense})['closing']==expense_before+12550
  filtered=admin.call('admin_expenses',params={'search':'Admin expense fixture','from':today,'to':today});assert filtered['amount']==12550 and filtered['rows'][0]['id']==saved['id'] and filtered['rows'][0]['cash_account_id']==cash
  automatic={**entry,'request_key':str(uuid.uuid4()),'title':'Automatic expense date'};del automatic['dated'];auto_saved=admin.call('save_admin_expense',automatic,status=201);auto_row=admin.call('admin_expenses',params={'search':'Automatic expense date'})['rows'][0];assert auto_row['id']==auto_saved['id'] and auto_row['dated']==today and auto_row['created_at']
+ category=next(a['group_code'] for a in data['expense_accounts'] if a['id']==expense);category_report=admin.call('admin_expenses',params={'category':category,'search':'Admin expense fixture'});assert category_report['amount']==12550 and category_report['category_totals'][0]['group_code']==category and category_report['category_totals'][0]['amount']==12550
+ assert admin.call('admin_expenses',params={'category':'nonexistent','search':'Admin expense fixture'})['total']==0
+ accounts=data['cash_accounts'];assert len(accounts)>=2,'Transfer test needs two cash accounts'
+ source,destination=accounts[0]['id'],accounts[1]['id'];source_before=admin.call('ledger',params={'account_id':source})['closing'];destination_before=admin.call('ledger',params={'account_id':destination})['closing']
+ transfer={'request_key':str(uuid.uuid4()),'cash_account_id':source,'destination_account_id':destination,'amount':'40','notes':'Test transfer'}
+ ops.call('save_account_transfer',transfer,status=403);admin.call('save_account_transfer',{**transfer,'destination_account_id':source},status=422);admin.call('save_account_transfer',transfer,status=201);assert admin.call('save_account_transfer',transfer,status=201)['replayed'];admin.call('save_account_transfer',{**transfer,'amount':'41'},status=409)
+ assert admin.call('ledger',params={'account_id':source})['closing']==source_before-4000
+ assert admin.call('ledger',params={'account_id':destination})['closing']==destination_before+4000
+ assert admin.call('admin_expenses',params={'search':'Test transfer'})['total']==0
  db=sqlite3.connect(database);assert db.execute('SELECT COUNT(*) FROM admin_expenses WHERE request_key=?',(entry['request_key'],)).fetchone()[0]==1;assert not db.execute('SELECT voucher_id FROM voucher_lines GROUP BY voucher_id HAVING SUM(debit)<>SUM(credit)').fetchall();assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok';db.close();print('Admin expense posts once to selected accounts without changing munshi custody.')
 if __name__=='__main__':main(check)

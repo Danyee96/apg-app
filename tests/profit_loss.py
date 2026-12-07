@@ -39,9 +39,10 @@ def check(base,database,password):
  ex={x['id']:int(x['amount']) for x in d['expenses']};inc={x['id']:x for x in d['income_accounts']}
  for g,value in [('401',1800),('501',2400),('503',1300),('505',900)]:assert ex[accounts[g]]==value,(g,ex[accounts[g]])
  assert int(inc[accounts['301']]['posted'])==7000 and int(inc[accounts['301']]['original'])==8000 and int(inc[accounts['304']]['posted'])==1100
+ assert d['historical_income_count']==1 and d['historical_shipment_count']==0
  assert int(d['loading_received'])==2500 and int(d['suzuki_received'])==6500 and int(d['delivery_discount_current'])==1000 and int(d['wasooli_discount'])==0
  assert len(ex)==sqlite3.connect(database).execute("SELECT count(*) FROM accounts WHERE id LIKE '4-%' OR id LIKE '5-%'").fetchone()[0]
- empty=admin.call('financial_report',params={**params,'from':'2041-03-01','to':'2041-03-31'});assert all(int(x)==0 for x in empty['income'].values());assert all(int(x['amount'])==0 for x in empty['expenses']);assert int(empty['delivery_discount_current'])==0 and int(empty['wasooli_discount'])==600
+ empty=admin.call('financial_report',params={**params,'from':'2041-03-01','to':'2041-03-31'});assert empty['historical_income_count']==0 and empty['historical_shipment_count']==0;assert all(int(x)==0 for x in empty['income'].values());assert all(int(x['amount'])==0 for x in empty['expenses']);assert int(empty['delivery_discount_current'])==0 and int(empty['wasooli_discount'])==600
  admin.call('financial_report',params={**params,'from':'2041-03-01'},status=422)
  anonymous=Client();anonymous.call('financial_report',params=params,status=401)
  print('PASS: income, all cost and expense accounts, date boundaries, opening exclusion, Suzuki separation and report access')

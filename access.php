@@ -145,6 +145,7 @@ function access_routes(string $action,string $method,array $p,array $user): void
  }
 }
 function authorize_action(string $action,string $method,array $p,array $user): void {
+ if(in_array($action,['expense_settings','save_expense_category_settings','save_expense_account_settings'],true)){if($user['role']!=='super_admin')fail('Only the super admin can manage expense accounts.',403);return;}
  if($action==='expense_category_ledger'){require_permission($user,'ledger.view');return;}
  if(in_array($action,['admin_expenses','save_admin_expense','save_account_transfer','labour_clearance_summary','save_labour_clearance','save_labour_payable_reset'],true)){if($user['role']!=='super_admin')fail('Only the super admin can manage admin expenses.',403);return;}
  if($action==='incoming_customer_create'){require_permission($user,'incoming.create');return;}

@@ -5468,3 +5468,23 @@ html[dir="rtl"] .wasooli-customer.wasooli-selected { box-shadow:inset -4px 0 #08
 .profit-date-range .filter { min-height:40px; background:#fff; }
 .profit-range-dash { color:#8ca39a; }
 @media(max-width:700px) { .profit-period-bar { padding:16px; gap:14px; } .profit-period-controls { width:100%; justify-content:stretch; display:grid; grid-template-columns:auto minmax(0,1fr); } .profit-month-picker { grid-column:auto; display:block; } .profit-month-picker input { width:100%; } .profit-date-range { grid-column:1/-1; width:100%; } .profit-date-range label { flex:1; min-width:0; display:grid; gap:4px; } .profit-date-range .filter { width:100%; min-width:0; } .profit-range-dash { align-self:end; padding-bottom:10px; } }
+
+/* Workspace expense account settings */
+.expense-settings-list{display:grid;gap:12px;padding:20px}
+.expense-settings-group{border:1px solid #dce9e2;border-radius:14px;background:#fff;overflow:hidden}
+.expense-settings-group-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;background:#f7faf8}
+.expense-settings-group-head h3{margin:0 0 7px;font-size:1rem;color:#193c32}
+.expense-settings-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;color:#718b80;font-size:.82rem}
+.expense-settings-status{padding:3px 8px;border-radius:6px;background:#e6f4ec;color:#397c5c}
+.expense-settings-status.is-hidden{background:#f1f2f1;color:#687d74}
+.expense-settings-accounts summary{cursor:pointer;padding:13px 18px;color:#087e70;font-weight:600;list-style:none}
+.expense-settings-accounts summary::-webkit-details-marker{display:none}
+.expense-settings-accounts summary:before{content:'▸';display:inline-block;margin-inline-end:9px;transition:transform .15s}
+.expense-settings-accounts[open] summary:before{transform:rotate(90deg)}
+.expense-settings-accounts summary span{margin-inline-start:6px;color:#789287;font-weight:400}
+.expense-settings-account-list{border-top:1px solid #e7efea;padding:0 18px}
+.expense-settings-account{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #edf2ef}
+.expense-settings-account:last-child{border-bottom:0}
+.expense-settings-account strong,.expense-settings-account small{display:block}
+.expense-settings-account small{color:#8aa097;margin-top:3px}
+@media(max-width:600px){.expense-settings-list{padding:12px}.expense-settings-group-head{align-items:flex-start;flex-direction:column}.expense-settings-group-head .btn{align-self:flex-start}.expense-settings-account{gap:8px}.expense-settings-account>div{min-width:0;overflow-wrap:anywhere}}

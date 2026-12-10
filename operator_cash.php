@@ -83,6 +83,10 @@ function migrate_labour_clearances(): void {
   run("INSERT OR IGNORE INTO accounts(id,name,group_code,group_name,customer) VALUES('5-501-LAB','Labour expense','501','EXPENSE OFFICE',0)");
   run("INSERT OR IGNORE INTO meta(key,value) VALUES('labour_clearances_version','1')");
  });
+ if(!one("SELECT value FROM meta WHERE key='labour_clearance_category_version'"))transaction(function(){
+  run("UPDATE accounts SET group_code='LABOUR',group_name='LABOUR CLEARANCE' WHERE id='5-501-LAB' AND group_code='501'");
+  run("INSERT OR IGNORE INTO meta(key,value) VALUES('labour_clearance_category_version','1')");
+ });
  migrate_labour_payable_resets();
 }
 function migrate_labour_payable_resets(): void {

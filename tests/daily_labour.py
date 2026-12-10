@@ -69,6 +69,7 @@ def check(base,database,password):
  paid=admin.call('save_labour_clearance',request,status=201);assert paid['amount']==summary['outstanding']
  assert admin.call('save_labour_clearance',request,status=201)['replayed']
  after_clear=admin.call('labour_clearance_summary');assert after_clear['outstanding']==0 and len(after_clear['history'])==1
+ db=sqlite3.connect(database);assert db.execute("SELECT group_code FROM accounts WHERE id='5-501-LAB'").fetchone()[0]=='LABOUR';db.close()
  db=sqlite3.connect(database);assert db.execute('SELECT COUNT(*) FROM labour_clearances c JOIN vouchers v ON v.id=c.voucher_id WHERE c.id=?',(paid['id'],)).fetchone()[0]==1;db.close()
  admin.call('save_labour_clearance',{'request_key':str(uuid.uuid4()),'version':summary['version'],'cash_account_id':cash},status=409)
  print('PASS: daily loading, half Suzuki, labour bonus, SHAH G quantity, audited opening reset, role access and pending exclusion.')

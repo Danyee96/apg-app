@@ -17,7 +17,7 @@ def check(base,database,password):
  accounts={g:db.execute('SELECT id FROM accounts WHERE group_code=? ORDER BY id LIMIT 1',(g,)).fetchone()[0] for g in ['301','304','401','501','503','505']}
  cash=db.execute("SELECT id FROM accounts WHERE id LIKE '1-101-%' LIMIT 1").fetchone()[0]
  db.execute("INSERT INTO shipments(kind,reference,dated,truck_amount,labour_bonus,munshi_bonus) VALUES('incoming','TEST-PNL','2041-02-10',20000,3000,2000)");shipment=db.execute('SELECT last_insert_rowid()').fetchone()[0]
- db.executemany('INSERT INTO items(shipment_id,bilty,bilty_amount,godown,advance) VALUES(?,?,?,?,?)',[(shipment,'A',100000,10000,5000),(shipment,'B',50000,5000,0)])
+ db.executemany('INSERT INTO items(shipment_id,bilty,bilty_amount,godown,advance,qty) VALUES(?,?,?,?,?,?)',[(shipment,'A',100000,10000,5000,1),(shipment,'B',50000,5000,0,1)])
  db.execute("INSERT INTO shipments(kind,reference,dated,commission) VALUES('booking','TEST-PNL-B','2041-02-11',12000)");booking=db.execute('SELECT last_insert_rowid()').fetchone()[0]
  db.execute("INSERT INTO items(shipment_id,bilty,bilty_amount) VALUES(?,'B',30000)",(booking,))
  db.execute("INSERT INTO deliveries(reference,dated,receiver) VALUES('PNL-DELIVERY','2041-02-10','Test')");delivery=db.execute('SELECT last_insert_rowid()').fetchone()[0]
@@ -35,7 +35,7 @@ def check(base,database,password):
   db.execute("INSERT INTO vouchers(reference,kind,dated,memo) VALUES(?,'JV','2041-02-12','profit fixture')",('PNL-TEST-'+str(n),));voucher=db.execute('SELECT last_insert_rowid()').fetchone()[0]
   db.execute('INSERT INTO voucher_lines(voucher_id,account_id,debit,credit) VALUES(?,?,?,?)',(voucher,account,debit,credit));db.execute('INSERT INTO voucher_lines(voucher_id,account_id,debit,credit) VALUES(?,?,?,?)',(voucher,cash,credit,debit))
  db.commit();db.close()
- d=admin.call('financial_report',params=params);assert d['income']=={'truck':20000,'godown':15000,'labour_bonus_addback':0,'booking_commission':12000,'booking_bilty':30000},d['income']
+ d=admin.call('financial_report',params=params);assert d['shah_g']==200;assert d['income']=={'truck':20000,'godown':15000,'labour_bonus_addback':0,'booking_commission':12000,'booking_bilty':30000},d['income']
  ex={x['id']:int(x['amount']) for x in d['expenses']};inc={x['id']:x for x in d['income_accounts']}
  for g,value in [('401',1800),('501',2400),('503',1300),('505',900)]:assert ex[accounts[g]]==value,(g,ex[accounts[g]])
  assert int(inc[accounts['301']]['posted'])==7000 and int(inc[accounts['301']]['original'])==8000 and int(inc[accounts['304']]['posted'])==1100

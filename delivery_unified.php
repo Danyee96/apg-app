@@ -358,7 +358,6 @@ foreach(['bilty_received','loading_received','suzuki_received','legacy_service_r
   if(!is_array($promotions))throw new InvalidArgumentException('Invalid customer details.');
   $needs=[];foreach($remainingInvoice['lines'] as $line){$customer=one('SELECT id,name,temporary FROM accounts WHERE id=?',[$line['account_id']]);if($customer&&!empty($customer['temporary'])&&(max(0,(int)$line['bilty_due']-(int)$line['bilty_received'])+(int)$line['service_outstanding'])>0)$needs[$customer['id']]=$customer;}
   foreach($needs as $accountId=>$customer){
-   if($user['role']!=='super_admin')throw new RuntimeException('A temporary customer has an unpaid balance. Ask the super admin to complete the customer details before saving.',403);
    $details=$promotions[$accountId]??null;if(!is_array($details))throw new InvalidArgumentException('Add the area and phone number for '.$customer['name'].' before saving an unpaid delivery.');
    $area=text($details,'area',100,true);$mobile=text($details,'mobile',40);if($mobile==='')$mobile=text($p,'mobile',40,true);$digits=preg_replace('/\D/','',$mobile);if(!preg_match('/^\+?[0-9 ()-]+$/D',$mobile)||strlen($digits)<7||strlen($digits)>15)throw new InvalidArgumentException('Enter a valid phone number with 7 to 15 digits.');
    run('UPDATE accounts SET area=?,mobile=?,temporary=0,version=version+1 WHERE id=? AND temporary=1',[$area,$mobile,$accountId]);audit('converted','temporary_customer',$accountId);

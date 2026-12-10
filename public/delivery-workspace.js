@@ -145,7 +145,6 @@ async function uSave(){const editor=unifiedEditor;if(!editor.rows.length)throw E
  const requiredCustomers=[...new Set(editor.rows.filter(row=>{const customer=lookups.accounts.find(a=>a.id===row.account_id);const figures=uAmounts(row);return Number(customer?.temporary)===1&&(Math.max(0,figures.biltyBalance)+figures.serviceOutstanding)>0;}).map(row=>row.account_id))];
  const customerDetails={};let customerPanel=$('#u-temporary-customers');
  if(requiredCustomers.length){
-  if(!isSuper())throw Error('A temporary customer has an unpaid balance. Ask the super admin to complete the customer details before saving.');
   const signature=requiredCustomers.join('|');
   if(!customerPanel||customerPanel.dataset.accounts!==signature){
    customerPanel?.remove();customerPanel=document.createElement('section');customerPanel.id='u-temporary-customers';customerPanel.className='panel u-delivery-expense';customerPanel.dataset.accounts=signature;

@@ -32,6 +32,11 @@ function migrate_operator_cash_edits(): void {
  });
 }
 function migrate_admin_expenses(): void {
+ if(!one("SELECT value FROM meta WHERE key='profit_withdrawal_accounts_version'"))transaction(function(){
+  run("INSERT OR IGNORE INTO accounts(id,name,group_code,group_name,customer) VALUES('5-PROFIT-GOD','Take profit Godown','PROFIT','PROFIT WITHDRAWALS',0)");
+  run("INSERT OR IGNORE INTO accounts(id,name,group_code,group_name,customer) VALUES('5-PROFIT-SUZ','Take profit Suzuki','PROFIT','PROFIT WITHDRAWALS',0)");
+  run("INSERT OR IGNORE INTO meta(key,value) VALUES('profit_withdrawal_accounts_version','1')");
+ });
  if((one("SELECT value FROM meta WHERE key='admin_expenses_version'")['value']??null)==='2')return;
  transaction(function(){
   run('CREATE TABLE IF NOT EXISTS admin_expenses(id INTEGER PRIMARY KEY AUTOINCREMENT,request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,actor_id INTEGER NOT NULL REFERENCES users(id),dated TEXT NOT NULL,title TEXT NOT NULL,notes TEXT NOT NULL DEFAULT \'\',amount INTEGER NOT NULL CHECK(amount>0),cash_account_id TEXT NOT NULL REFERENCES accounts(id),expense_account_id TEXT NOT NULL REFERENCES accounts(id),voucher_id INTEGER NOT NULL UNIQUE REFERENCES vouchers(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');

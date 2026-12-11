@@ -33,5 +33,9 @@ def check(base,database,password):
  assert admin.call('ledger',params={'account_id':source})['closing']==source_before-4000
  assert admin.call('ledger',params={'account_id':destination})['closing']==destination_before+4000
  assert admin.call('admin_expenses',params={'search':'Test transfer'})['total']==0
+ for account in ['5-PROFIT-GOD','5-PROFIT-SUZ']:
+  assert any(a['id']==account for a in admin.call('admin_expenses')['expense_accounts'])
+  prior=admin.call('ledger',params={'account_id':cash})['closing'];withdrawal={**entry,'request_key':str(uuid.uuid4()),'title':'Profit withdrawal','expense_account_id':account,'amount':'10'};admin.call('save_admin_expense',withdrawal,status=201);assert admin.call('ledger',params={'account_id':cash})['closing']==prior-1000
+ report=admin.call('financial_report',params={'report':'profit','from':today,'to':today});assert all(any(a['id']==account and int(a['amount'])==1000 for a in report['expenses']) for account in ['5-PROFIT-GOD','5-PROFIT-SUZ'])
  db=sqlite3.connect(database);assert db.execute('SELECT COUNT(*) FROM admin_expenses WHERE request_key=?',(entry['request_key'],)).fetchone()[0]==1;assert not db.execute('SELECT voucher_id FROM voucher_lines GROUP BY voucher_id HAVING SUM(debit)<>SUM(credit)').fetchall();assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok';db.close();print('Admin expense posts once to selected accounts without changing munshi custody.')
 if __name__=='__main__':main(check)

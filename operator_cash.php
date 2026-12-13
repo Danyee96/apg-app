@@ -161,12 +161,13 @@ function operator_cash_open(int $operator,bool $create=false): ?array {
  return $period;
 }
 function operator_cash_totals(?array $period): array {
- if(!$period)return ['received'=>0,'expenses'=>0,'balance'=>0,'count'=>0,'last_id'=>0];
+ if(!$period)return ['received'=>0,'expenses'=>0,'cash_received'=>0,'cash_expenses'=>0,'digital_received'=>0,'digital_expenses'=>0,'digital_balance'=>0,'balance'=>0,'count'=>0,'last_id'=>0];
  $amount=operator_cash_effective_amount_sql('e');
  $visible="COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0";
  $owned=operator_cash_entry_visible_sql('e');
- $totals=one("SELECT COALESCE(SUM(CASE WHEN e.kind='collection' THEN $amount ELSE 0 END),0) received,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $amount ELSE 0 END),0) expenses,COUNT(*) count,COALESCE(MAX(e.id),0) last_id FROM operator_cash_entries e WHERE e.period_id=? AND $visible AND $owned",[$period['id']]);
- $totals['balance']=(int)$totals['received']-(int)$totals['expenses'];return $totals;
+ $account="COALESCE((SELECT x.cash_account_id FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.cash_account_id)";
+ $totals=one("SELECT COALESCE(SUM(CASE WHEN e.kind='collection' THEN $amount ELSE 0 END),0) received,COALESCE(SUM(CASE WHEN e.kind='expense' THEN $amount ELSE 0 END),0) expenses,COALESCE(SUM(CASE WHEN e.kind='collection' AND $account LIKE '1-101-%' THEN $amount ELSE 0 END),0) cash_received,COALESCE(SUM(CASE WHEN e.kind='expense' AND $account LIKE '1-101-%' THEN $amount ELSE 0 END),0) cash_expenses,COALESCE(SUM(CASE WHEN e.kind='collection' AND $account NOT LIKE '1-101-%' THEN $amount ELSE 0 END),0) digital_received,COALESCE(SUM(CASE WHEN e.kind='expense' AND $account NOT LIKE '1-101-%' THEN $amount ELSE 0 END),0) digital_expenses,COUNT(*) count,COALESCE(MAX(e.id),0) last_id FROM operator_cash_entries e WHERE e.period_id=? AND $visible AND $owned",[$period['id']]);
+ $totals['digital_balance']=(int)$totals['digital_received']-(int)$totals['digital_expenses'];$totals['balance']=!empty($period['closed_at'])?(int)$period['settlement_amount']:(int)$totals['cash_received']-(int)$totals['cash_expenses'];return $totals;
 }
 function operator_cash_token(int $operator): string {
  $open=operator_cash_open($operator);if($open)return 'open:'.$open['id'];
@@ -263,7 +264,7 @@ function operator_cash_entries_cte(): string {
  ), grouped AS (
   SELECT MAX(e.id) anchor_id,SUM(".operator_cash_effective_amount_sql('e').") group_amount,MAX(m.source_delivery_id) source_delivery_id,MAX(m.source_request_key) source_request_key,COUNT(*) member_count
   FROM operator_cash_entries e LEFT JOIN receipt_batches m ON m.receipt_id=e.receipt_id WHERE e.period_id=? AND COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0 AND ".operator_cash_entry_visible_sql('e')."
-  GROUP BY CASE WHEN m.source_request_key IS NULL THEN 'entry:'||e.id ELSE 'batch:'||m.source_request_key END
+  GROUP BY CASE WHEN m.source_request_key IS NULL THEN 'entry:'||e.id ELSE 'batch:'||m.source_request_key END, COALESCE((SELECT x.cash_account_id FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.cash_account_id)
  ), entries AS (
   SELECT e.id,e.period_id,e.operator_id,e.kind,COALESCE((SELECT x.dated FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.dated) dated,e.created_at,g.group_amount amount,
    CASE WHEN g.source_delivery_id IS NOT NULL THEN 'Delivery '||d.reference
@@ -275,13 +276,13 @@ function operator_cash_entries_cte(): string {
    COALESCE((SELECT SUM(wd.amount) FROM wasooli_service_discounts wd JOIN wasooli_collections wc ON wc.id=wd.collection_id WHERE wc.operator_entry_id=e.id AND wd.category='suzuki'),0) suzuki_discount,
    COALESCE((SELECT SUM(di.discount) FROM delivery_items di WHERE di.delivery_id=COALESCE(g.source_delivery_id,(SELECT delivery_id FROM delivery_cash_receipts WHERE id=e.receipt_id))),0) delivery_discount,
    g.source_delivery_id,g.source_request_key,g.member_count,
-   SUM(CASE WHEN e.kind='collection' THEN g.group_amount ELSE -g.group_amount END) OVER(ORDER BY e.id ROWS UNBOUNDED PRECEDING) running_balance
+   SUM(CASE WHEN (SELECT closed_at FROM operator_cash_periods WHERE id=e.period_id) IS NOT NULL OR COALESCE((SELECT x.cash_account_id FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.cash_account_id) LIKE '1-101-%' THEN CASE WHEN e.kind='collection' THEN g.group_amount ELSE -g.group_amount END ELSE 0 END) OVER(ORDER BY e.id ROWS UNBOUNDED PRECEDING) running_balance
   FROM grouped g JOIN operator_cash_entries e ON e.id=g.anchor_id LEFT JOIN deliveries d ON d.id=g.source_delivery_id JOIN users u ON u.id=e.actor_id
  ) ";
 }
 function operator_cash_ledger(array $p,array $user): array {
  $amount=operator_cash_effective_amount_sql('e');
- $operators=$user['role']==='super_admin'?query("SELECT u.id,u.username,u.full_name,u.active,u.role,COALESCE(t.balance,0) balance FROM users u LEFT JOIN (SELECT p.operator_id,SUM(CASE WHEN e.kind='collection' THEN $amount ELSE -$amount END) balance FROM operator_cash_periods p LEFT JOIN operator_cash_entries e ON e.period_id=p.id AND ".operator_cash_entry_visible_sql('e')." AND COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0 WHERE p.closed_at IS NULL GROUP BY p.operator_id) t ON t.operator_id=u.id WHERE u.role='operations' OR EXISTS(SELECT 1 FROM operator_cash_periods p WHERE p.operator_id=u.id) ORDER BY balance DESC,u.full_name,u.username"):[];
+ $operators=$user['role']==='super_admin'?query("SELECT u.id,u.username,u.full_name,u.active,u.role,COALESCE(t.balance,0) balance FROM users u LEFT JOIN (SELECT p.operator_id,SUM(CASE WHEN COALESCE((SELECT x.cash_account_id FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),e.cash_account_id) LIKE '1-101-%' THEN CASE WHEN e.kind='collection' THEN $amount ELSE -$amount END ELSE 0 END) balance FROM operator_cash_periods p LEFT JOIN operator_cash_entries e ON e.period_id=p.id AND ".operator_cash_entry_visible_sql('e')." AND COALESCE((SELECT x.excluded FROM operator_cash_entry_edits x WHERE x.entry_id=e.id ORDER BY x.id DESC LIMIT 1),0)=0 WHERE p.closed_at IS NULL GROUP BY p.operator_id) t ON t.operator_id=u.id WHERE u.role='operations' OR EXISTS(SELECT 1 FROM operator_cash_periods p WHERE p.operator_id=u.id) ORDER BY balance DESC,u.full_name,u.username"):[];
  $owner=operator_cash_owner($user,$p);if(!$owner&&$operators)$owner=one('SELECT * FROM users WHERE id=?',[$operators[0]['id']]);
  $result=['operators'=>$operators,'operator'=>$owner?['id'=>$owner['id'],'username'=>$owner['username'],'full_name'=>$owner['full_name'],'active'=>$owner['active']]:null,'enabled_at'=>one("SELECT value FROM meta WHERE key='operator_cash_enabled_at'")['value'],'all_receivable'=>array_sum(array_map(fn($row)=>max(0,(int)$row['balance']),$operators)),'period'=>null,'totals'=>operator_cash_totals(null),'rows'=>[],'total'=>0,'page'=>0,'page_size'=>30,'history'=>['rows'=>[],'total'=>0,'page'=>0,'page_size'=>15],'cash_accounts'=>[],'expense_accounts'=>[]];
  if(!$owner)return $result;

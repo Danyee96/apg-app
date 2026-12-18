@@ -1367,7 +1367,7 @@ async function ledger() {
 function cashBookView(d) {
   const balance = value => `${cash(Math.abs(value))} ${value >= 0 ? 'Dr' : 'Cr'}`;
   const dateControls=state.cashBookDateMode==='range'?`<label>From <input class="filter" type="date" id="filter-from" aria-label="Start date" value="${esc(d.from)}"></label><label>To <input class="filter" type="date" id="filter-to" aria-label="End date" value="${esc(d.to)}"></label>`:`<label>Day <input class="filter" type="date" id="cash-book-date" aria-label="Cash Book date" value="${esc(d.from)}"></label>`;
-  return head('Cash Book', esc(d.account.name) + ' · ' + esc(d.account.id), btn('Print full report','print-page',false,'print') + btn('Export this page','export',false,'download')) +
+  return head('Cash Book', esc(d.account.name) + ' · ' + esc(d.account.id), (isSuper()?btn('Add cash to cashbook','cash-book-add',true,'plus'):'') + btn('Print full report','print-page',false,'print') + btn('Export this page','export',false,'download')) +
     `<section class="panel cash-book"><div class="toolbar"><div><strong>Cash Book</strong><small>${esc(d.account.name)} · ${esc(d.account.id)} · ${d.source==='original'?'Original backup · ' + fmtdate(d.backup_date):'New app entries only'}</small></div><div class="buttons"><select class="filter" id="cash-book-account" aria-label="Cash Book account">${lookups.accounts.filter(account=>account.status==='A'&&/^1-(101|106)-/.test(account.id)).map(account=>`<option value="${esc(account.id)}" ${account.id===d.account.id?'selected':''}>${esc(account.name)} · ${esc(account.id)}</option>`).join('')}</select><select class="filter" id="cash-book-source" aria-label="Cash Book data source"><option value="new" ${d.source==='new'?'selected':''}>New app entries</option><option value="original" ${d.source==='original'?'selected':''}>Original backup</option></select><button type="button" class="btn ${state.cashBookDateMode!=='range'?'primary':''}" data-action="cash-book-day">Single day</button><button type="button" class="btn ${state.cashBookDateMode==='range'?'primary':''}" data-action="cash-book-range">Date range</button><button type="button" class="btn" data-action="cash-book-today">Today</button>${btn('Full history','ledger-all-history')}${dateControls}</div></div><div class="cash-book-opening cash-book-summary"><span>Opening balance<strong>${balance(d.opening)}</strong></span><span>Total receipts / debit<strong>${cash(d.debit)}</strong></span><span>Total payments / credit<strong>${cash(d.credit)}</strong></span><span>Net movement<strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance<strong>${balance(d.closing)}</strong></span></div><div class="table-scroll"><table><thead><tr><th>S.No</th><th>Date</th><th>Voucher no.</th><th>Particular</th><th class="number">Receipts / debit</th><th class="number">Payments / credit</th><th class="number">Balance</th></tr></thead><tbody>${d.rows.map((r,i)=>`<tr data-cash-book-row="${esc(r.reference||r.row_id)}"><td>${d.page*d.page_size+i+1}</td><td>${fmtdate(r.dated)}</td><td>${esc(r.reference||r.kind||'—')}</td><td><div class="cash-book-particular"><span>${esc(r.memo||'—')}</span><button type="button" class="icon-btn" data-action="cash-book-entry" data-source="${esc(r.source)}" data-account-id="${esc(d.account.id)}" data-row-id="${r.row_id}" aria-label="View details for ${esc(r.reference||r.kind||'cash-book entry')}" title="View details">${icon('eye')}</button></div></td><td class="number">${r.debit?cash(r.debit):'—'}</td><td class="number">${r.credit?cash(r.credit):'—'}</td><td class="number">${balance(r.balance)}</td></tr>`).join('')}</tbody></table></div>${!d.rows.length?empty('No recorded transactions in this date range.'):''}<div class="cash-book-totals"><span>Total receipts / debit <strong>${cash(d.debit)}</strong></span><span>Total payments / credit <strong>${cash(d.credit)}</strong></span><span>Net movement <strong>${cash(d.debit-d.credit)}</strong></span><span>Closing balance <strong>${balance(d.closing)}</strong></span></div>${pagination(d)}</section><p class="note cash-book-note">${d.source==='original'?'Original backup entries only. New app vouchers are shown separately. Historical balances require reconciliation.':'New app vouchers only. Opening balance excludes the original backup for imported accounts.'}</p>`;
 }
 async function showCashBookEntry(source,accountId,rowId) {
@@ -3470,6 +3470,12 @@ async function action(name, el) {
     case "voucher":
       await showVoucher(el.dataset.id);
       break;
+    case "cash-book-add": {
+      const accounts=lookups.accounts.filter(a=>a.status==='A'&&/^1-(101|106)-/.test(a.id));
+      modal('Add cash to cashbook','Record money added to a cash or bank account.',`<form id="cash-book-add-form"><div class="form-grid">${selectField('cash_account_id','Cash / bank account',accounts.map(a=>[a.id,a.name]),listData.account.id,true)}${field('amount','Amount (Rs)','','number','required min="0.01" step="0.01" data-money="true"')}${field('notes','Source / details','','text','required maxlength="500"',true)}</div><div class="error" id="form-error" hidden></div><div class="form-actions">${btn('Cancel','close-modal')}<button class="btn primary" type="submit">Add cash to cashbook</button></div></form>`);
+      $('#cash-book-add-form').cashRequestKey=crypto.randomUUID();
+      break;
+    }
     case "cash-book-entry":
       await showCashBookEntry(el.dataset.source,el.dataset.accountId,Number(el.dataset.rowId));
       break;
@@ -3689,6 +3695,10 @@ async function submitForm(form, submitter) {
     throw Error("Wait for your photo preview to finish loading.");
   let data = Object.fromEntries(new FormData(form));
   switch (form.getAttribute("id")) {
+    case "cash-book-add-form": {
+      await api('save_cashbook_deposit',{...data,request_key:form.cashRequestKey});
+      modalSnapshot=null;closeModal();await render();toast('Cash added to cashbook.');break;
+    }
     case "profile-form": {
       await api("save_profile", data);
       session = await api("session");

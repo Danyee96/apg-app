@@ -60,6 +60,18 @@ function admin_expense_save(array $p,array $user): array {
   if(!one("SELECT id FROM accounts WHERE id=? AND status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%')",[$cash]))throw new InvalidArgumentException('Choose an active cash or bank account.');if(!one("SELECT id FROM accounts WHERE id=? AND status='A' AND id LIKE '5-%'",[$expense]))throw new InvalidArgumentException('Choose an active expense account.');
   $voucher=delivery_system_voucher('PV',$dated,'Admin expense · '.$title,[[$expense,$amount,0],[$cash,0,$amount]]);run('INSERT INTO admin_expenses(request_key,request_hash,actor_id,dated,title,notes,amount,cash_account_id,expense_account_id,voucher_id) VALUES(?,?,?,?,?,?,?,?,?,?)',[$key,$hash,$user['id'],$dated,$title,$notes,$amount,$cash,$expense,$voucher]);$id=(int)db()->lastInsertId();audit('recorded admin expense','admin_expense',$id);return ['id'=>$id];});
 }
+function cashbook_deposit_save(array $p,array $user): array {
+ $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid cash deposit request key.');$hash=shipment_version($p);
+ return transaction(function()use($p,$user,$key,$hash){
+  run('CREATE TABLE IF NOT EXISTS cashbook_deposits(id INTEGER PRIMARY KEY AUTOINCREMENT,request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,actor_id INTEGER NOT NULL REFERENCES users(id),cash_account_id TEXT NOT NULL REFERENCES accounts(id),amount INTEGER NOT NULL CHECK(amount>0),voucher_id INTEGER NOT NULL UNIQUE REFERENCES vouchers(id),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+  $old=one('SELECT * FROM cashbook_deposits WHERE request_key=?',[$key]);if($old){if((int)$old['actor_id']!==(int)$user['id']||!hash_equals($old['request_hash'],$hash))throw new RuntimeException('This cash deposit request was already used for different values.',409);return ['id'=>$old['id'],'replayed'=>true];}
+  $cash=text($p,'cash_account_id',40,true);if(!one("SELECT id FROM accounts WHERE id=? AND status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%')",[$cash]))throw new InvalidArgumentException('Choose an active cash or bank account.');
+  $amount=money($p,'amount');if($amount<=0)throw new InvalidArgumentException('Amount must be greater than zero.');$notes=text($p,'notes',500,true);
+  run("INSERT OR IGNORE INTO accounts(id,name,group_code,group_name,customer) VALUES('SYS-CASH-INTRODUCED','Cash added by admin','CASH-INTRO','CASH INTRODUCED',0)");
+  $voucher=delivery_system_voucher('RV',date('Y-m-d'),'Cash added by admin · '.$notes,[[$cash,$amount,0],['SYS-CASH-INTRODUCED',0,$amount]]);
+  run('INSERT INTO cashbook_deposits(request_key,request_hash,actor_id,cash_account_id,amount,voucher_id) VALUES(?,?,?,?,?,?)',[$key,$hash,$user['id'],$cash,$amount,$voucher]);$id=(int)db()->lastInsertId();audit('added cash to cash book','cashbook_deposit',$id);return ['id'=>$id,'voucher_id'=>$voucher];
+ });
+}
 function account_transfer_save(array $p,array $user): array {
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid transfer request key.');$hash=shipment_version($p);
  return transaction(function()use($p,$user,$key,$hash){
@@ -354,11 +366,12 @@ function daily_labour_expense(array $p): array {
  return ['dated'=>$date,'loading'=>$loading,'suzuki'=>$suzuki,'half_suzuki'=>$half,'labour_bonus'=>$bonus,'quantity'=>$quantity,'shah_g'=>$shahG,'gross'=>$gross,'advances_total'=>$advancesTotal,'total'=>$gross-$advancesTotal,'deliveries'=>$deliveries,'incoming'=>$incoming,'advances'=>$advances];
 }
 function operator_cash_routes(string $action,string $method,array $p,array $user): void {
- if(in_array($action,['admin_expenses','save_admin_expense','save_account_transfer','labour_clearance_summary','save_labour_clearance','save_labour_payable_reset'],true)){
+ if(in_array($action,['admin_expenses','save_admin_expense','save_account_transfer','save_cashbook_deposit','labour_clearance_summary','save_labour_clearance','save_labour_payable_reset'],true)){
   if($user['role']!=='super_admin')fail('Only the super admin can manage admin expenses.',403);
   if($action==='admin_expenses'&&$method==='GET')response(admin_expenses_list($_GET));
   if($action==='save_admin_expense'&&$method==='POST')response(admin_expense_save($p,$user),201);
   if($action==='save_account_transfer'&&$method==='POST')response(account_transfer_save($p,$user),201);
+  if($action==='save_cashbook_deposit'&&$method==='POST')response(cashbook_deposit_save($p,$user),201);
   if($action==='labour_clearance_summary'&&$method==='GET')response(labour_clearance_summary());
   if($action==='save_labour_clearance'&&$method==='POST')response(labour_clearance_save($p,$user),201);
   if($action==='save_labour_payable_reset'&&$method==='POST')response(labour_payable_reset_save($p,$user),201);

@@ -17,6 +17,12 @@ def check(base,database,password):
  admin.call('save_user',{'username':'admin-expense-ops','full_name':'Expense operator','role':'operations','active':1,'permissions':['deliveries.create'],'password':'Admin-expense-only-2026'},status=201);ops=Client();ops.call('login',{'username':'admin-expense-ops','password':'Admin-expense-only-2026'})
  data=admin.call('admin_expenses');cash=data['cash_accounts'][0]['id'];expense=data['expense_accounts'][0]['id'];today=datetime.datetime.now(ZoneInfo('Asia/Karachi')).date().isoformat()
  ops.call('admin_expenses',status=403);before=ops.call('daily_expense')['totals'];cash_before=admin.call('ledger',params={'account_id':cash})['closing'];expense_before=admin.call('ledger',params={'account_id':expense})['closing']
+ deposit={'request_key':str(uuid.uuid4()),'cash_account_id':cash,'amount':'125.50','notes':'Owner cash introduced'}
+ ops.call('save_cashbook_deposit',deposit,status=403);admin.call('save_cashbook_deposit',{**deposit,'amount':'0'},status=422)
+ saved_deposit=admin.call('save_cashbook_deposit',deposit,status=201);assert admin.call('save_cashbook_deposit',deposit,status=201)['replayed'];admin.call('save_cashbook_deposit',{**deposit,'amount':'126'},status=409)
+ assert admin.call('ledger',params={'account_id':cash})['closing']==cash_before+12550
+ assert ops.call('daily_expense')['totals']==before
+ cash_before+=12550
  entry={'request_key':str(uuid.uuid4()),'dated':today,'title':'Admin expense fixture','notes':'Office','amount':'125.50','cash_account_id':cash,'expense_account_id':expense}
  ops.call('save_admin_expense',entry,status=403);saved=admin.call('save_admin_expense',entry,status=201);assert admin.call('save_admin_expense',entry,status=201)['replayed'];admin.call('save_admin_expense',{**entry,'amount':'126'},status=409)
  assert ops.call('daily_expense')['totals']==before

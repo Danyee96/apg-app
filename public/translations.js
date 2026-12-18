@@ -16,6 +16,7 @@ window.APG_TRANSLATIONS = {
   "Outstanding loans": ["بقایا قرض", "Baqaya qarz"],
   "Total loans received": ["کل لیا گیا قرض", "Kul liya gaya qarz"],
   "Total repaid": ["کل واپس کیا گیا", "Kul wapas kiya gaya"],
+  "Total · customer balances and cash / bank": ["کل رقم · گاہکوں کے بقایا جات اور کیش / بینک", "Kul raqam · customer balances aur cash / bank"],
   "Customer balances": ["گاہکوں کے بقایا جات", "Customers ke baqayajat"],
   "Customer receivable · delivered": ["گاہکوں سے وصولی · ڈیلیور شدہ", "Customer wasooli · delivered"],
   "Goods in godown · undelivered": ["گودام میں سامان · غیر ڈیلیور شدہ", "Godown mein saman · undelivered"],

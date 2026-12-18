@@ -4,6 +4,7 @@ window.APG_TRANSLATIONS = {
   "Print selected": ["منتخب گاہک پرنٹ کریں", "Select kiye gaye customers print karein"],
   "Clear selection": ["انتخاب ختم کریں", "Selection khatam karein"],
   "Delivery balance includes unpaid bilty, godown, loading and Suzuki charges.": ["کل بقایا میں بلٹی، گودام، لوڈنگ اور سوزوکی کی غیر ادا شدہ رقم شامل ہے۔", "Kul baqaya mein bilty, godown, loading aur Suzuki ki ghair ada shuda raqam shamil hai."],
+  "Undelivered goods balance": ["غیر ڈیلیور شدہ سامان کا بقایا", "Undelivered saman ka baqaya"],
   "Total remaining": ["کل بقایا رقم", "Kul baqaya raqam"],
   "Bilty + godown balance": ["بلٹی اور گودام کا بقایا", "Bilty aur godown ka baqaya"],
   "Loading balance": ["لوڈنگ کا بقایا", "Loading ka baqaya"],

@@ -20,6 +20,9 @@ def check(base,database,password):
  def delivery(label,amount):
   s=admin.call('save_shipment',{'kind':'incoming','dated':today,'station_id':station,'truck':'WASOOLI','items':[{'account_id':customer,'bilty':label,'qty':1,'bilty_amount':str(amount),'godown':'0'}]},status=201);item=admin.call('shipment',params={'id':s['id']})['items'][0]['id'];return admin.call('save_unified_delivery',{'request_key':str(uuid.uuid4()),'dated':today,'received_date':today,'receiver':'Wasooli test','items':[{'id':item,'discount':'0','loading':'0','suzuki':'0','bilty_received':'0','service_received':'0'}]},status=201)['id']
  old=delivery('WAS-OLD',500);new=delivery('WAS-NEW',300)
+ admin.call('save_shipment',{'kind':'incoming','dated':today,'station_id':station,'truck':'WASOOLI','items':[{'account_id':customer,'bilty':'WAS-PENDING','qty':1,'bilty_amount':'400','godown':'100','advance':'50'}]},status=201)
+ pending=ops.call('wasooli_customers',params={'search':'Wasooli route customer'})['rows'][0];assert pending['incoming_balance']==45000 and pending['outstanding']==80000
+ assert ops.call('wasooli_customer',params={'account_id':customer})['summary']['incoming_balance']==45000
  legacy=sqlite3.connect(database);legacy.row_factory=sqlite3.Row;sample=legacy.execute("SELECT d.id,i.account_id FROM deliveries d JOIN delivery_items di ON di.delivery_id=d.id JOIN items i ON i.id=di.item_id WHERE d.cash_workflow=0 AND di.bilty_received>0 AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=i.account_id AND a.customer=1) LIMIT 1").fetchone();legacy.close()
  if sample:
   old_details=ops.call('wasooli_customer',params={'account_id':sample['account_id']});assert old_details['history'] and any(row['amount']>0 for row in old_details['history'])

@@ -177,7 +177,7 @@ function canView(view) {
     backups: "backups.create",
     archive: "archive.view",
   };
-  if (view === "admin-expense") return isSuper();
+  if (["admin-expense", "loan-report"].includes(view)) return isSuper();
   if (["daily-expense", "daily-wasooli", "daily-labour-expense"].includes(view)) return isSuper() || isOperations();
   if (view === "temporary-customers") return can("incoming.view") || can("customers.view");
   if (view === "delivery-cash" || view === "pending-cash") return isSuper() || (isOperations() && can('deliveries.create'));
@@ -457,6 +457,7 @@ const navs = [
   ["reports", "report", "Reports"],
   ["financial-reports", "wallet", "Financial Reports"],
   ["account-overview", "report", "Sum of accounts"],
+  ["loan-report", "report", "Loan reports"],
   ["settings", "settings", "Workspace settings"],
   ["backups", "download", "Backup / Restore"],
   ["users", "shield", "Users & permissions"],
@@ -533,7 +534,7 @@ function sidebarNavigation() {
     group('nav-incoming','Incoming goods','incoming',['incoming','pending-incoming'])+
     link('deliveries')+
     link('booking')+group('nav-customers','Customers','users',['customers','customer-goods-ledger','temporary-customers'])+
-    '<div class="nav-label">FINANCE & WORKSPACE</div>'+group('nav-daily','Expenses','wallet',['admin-expense','daily-expense','daily-wasooli','daily-labour-expense'])+group('nav-accounts','Accounts','wallet',[],can('ledger.view')?Object.entries(lookups.expense_categories||{}).filter(([code,group])=>group.visible).map(([code,group])=>[code,group.name]).map(([code,name])=>`<button class="nav-link" data-action="expense-category" data-category="${esc(code)}">${icon('wallet')}<span>${esc(name)}</span></button>`).join(''):'')+group('nav-accounts-reports','Reports','wallet',['account-overview'],(can('ledger.view')?`<button class="nav-link" data-action="financial-report" data-report="cashbook">${icon('wallet')}<span>Cash Book</span></button>`:'')+(can('reports.view')?`<button class="nav-link" data-action="financial-report" data-report="profit">${icon('report')}<span>Profit and Loss</span></button>`:''))+group('nav-settings','Settings','settings',['settings','backups','users','profile','archive'],group('nav-goods-settings','Goods Settings','box',['goods-analytics','goods-categories']));
+    '<div class="nav-label">FINANCE & WORKSPACE</div>'+group('nav-daily','Expenses','wallet',['admin-expense','daily-expense','daily-wasooli','daily-labour-expense'])+group('nav-accounts','Accounts','wallet',[],can('ledger.view')?Object.entries(lookups.expense_categories||{}).filter(([code,group])=>group.visible).map(([code,group])=>[code,group.name]).map(([code,name])=>`<button class="nav-link" data-action="expense-category" data-category="${esc(code)}">${icon('wallet')}<span>${esc(name)}</span></button>`).join(''):'')+group('nav-accounts-reports','Reports','wallet',['account-overview','loan-report'],(can('ledger.view')?`<button class="nav-link" data-action="financial-report" data-report="cashbook">${icon('wallet')}<span>Cash Book</span></button>`:'')+(can('reports.view')?`<button class="nav-link" data-action="financial-report" data-report="profit">${icon('report')}<span>Profit and Loss</span></button>`:''))+group('nav-settings','Settings','settings',['settings','backups','users','profile','archive'],group('nav-goods-settings','Goods Settings','box',['goods-analytics','goods-categories']));
 }
 function mobileNavigation() {
   const links = [['overview','grid','Home'],['incoming','incoming','Incoming'],['deliveries','truck','Delivery'],['daily-wasooli','wallet','Wasooli']];
@@ -747,6 +748,9 @@ async function render() {
         break;
       case "deliveries":
         html = await unifiedPage();
+        break;
+      case "loan-report":
+        html = await loanReport();
         break;
       case "account-overview":
         html = await accountOverview();
@@ -1363,6 +1367,10 @@ async function ledger() {
         "",
       )}</div><section class="panel ${state.ledgerMode === "summary" ? "ledger-summary" : ""}"><div class="toolbar"><span class="note">Recorded account transactions · ${num(d.all_time_count)} total</span><div class="buttons">${btn("Full history", "ledger-all-history")}<input class="filter" type="date" id="filter-from" aria-label="Start date" value="${state.from || recentHistoryStart()}"><span>–</span><input class="filter" type="date" id="filter-to" aria-label="End date" value="${state.to || today()}"></div></div><div class="table-scroll account-ledger-transactions"><table><thead><tr><th>S.No</th><th>Date / source</th><th>Reference</th><th>Particular</th><th>Bilty</th><th class="number">Qty</th><th class="number">Godown charges</th><th class="number">Debit</th><th class="number">Credit</th><th class="number">Balance</th></tr></thead><tbody>${d.rows.map((r,i) => `<tr><td>${d.page*d.page_size+i+1}</td><td>${fmtdate(r.dated)}<small>${esc(r.source)}</small></td><td>${tag(r.kind)} ${esc(r.reference)}</td><td>${esc(r.memo || "—")}</td><td>${r.goods_details?.length?r.goods_details.map(x=>esc(x.bilty||'—')).join('<br>'):'—'}</td><td class="number">${r.goods_details?.length?r.goods_details.map(x=>num(x.qty||0)).join('<br>'):'—'}</td><td class="number">${r.goods_details?.length?r.goods_details.map(x=>cash(x.godown||0)).join('<br>'):'—'}</td><td class="number">${r.debit ? cash(r.debit) : "—"}</td><td class="number">${r.credit ? cash(r.credit) : "—"}</td><td class="number">${cash(Math.abs(r.balance))} ${r.balance >= 0 ? "Dr" : "Cr"}</td></tr>`).join("")}</tbody></table></div>${!d.rows.length ? empty(d.all_time_count ? "No entries in this date range. This account has " + num(d.all_time_count) + " entries from " + fmtdate(d.first_date) + " to " + fmtdate(d.last_date) + ". Use Full history to see them." : "No recorded transactions for this account.") : ""}${pagination(d)}</section>`
   );
+}
+async function loanReport() {
+ const d=await api('loan_report');const loans=d.loans;const total=loans.reduce((sum,l)=>sum+Number(l.amount),0),repaid=loans.reduce((sum,l)=>sum+Number(l.repaid),0);
+ return head('Loan reports','Loans received, repayments and remaining balances.')+`<section class="panel" style="padding:24px;margin-bottom:20px"><div class="wasooli-detail-summary"><div><span>Total loans received</span><strong>${cash(total)}</strong></div><div><span>Total repaid</span><strong>${cash(repaid)}</strong></div><div><span>Outstanding loans</span><strong>${cash(total-repaid)}</strong></div></div></section><section class="panel"><div class="toolbar"><strong>Loans</strong></div><div class="table-scroll"><table><thead><tr><th>Lender</th><th>Date</th><th>Received into</th><th>Notes</th><th class="number">Loan</th><th class="number">Repaid</th><th class="number">Remaining</th></tr></thead><tbody>${loans.map(l=>`<tr><td>${esc(l.lender)}</td><td>${fmtdate(l.dated)}</td><td>${esc(l.cash_account)}</td><td>${esc(l.notes||'—')}</td><td class="number">${cash(l.amount)}</td><td class="number">${cash(l.repaid)}</td><td class="number">${cash(l.outstanding)}</td></tr>`).join('')}</tbody></table></div>${loans.length?'':empty('No loans recorded.')}</section><section class="panel" style="margin-top:20px"><div class="toolbar"><strong>Repayment history</strong></div><div class="table-scroll"><table><thead><tr><th>Date</th><th>Lender</th><th>Paid from</th><th>Notes</th><th class="number">Amount</th></tr></thead><tbody>${d.repayments.map(r=>`<tr><td>${fmtdate(r.dated)}</td><td>${esc(r.lender)}</td><td>${esc(r.cash_account)}</td><td>${esc(r.notes||'—')}</td><td class="number">${cash(r.amount)}</td></tr>`).join('')}</tbody></table></div>${d.repayments.length?'':empty('No loan repayments recorded.')}</section>`;
 }
 function cashBookView(d) {
   const balance = value => `${cash(Math.abs(value))} ${value >= 0 ? 'Dr' : 'Cr'}`;
@@ -3472,7 +3480,7 @@ async function action(name, el) {
       break;
     case "cash-book-add": {
       const accounts=lookups.accounts.filter(a=>a.status==='A'&&/^1-(101|106)-/.test(a.id));
-      modal('Add cash to cashbook','Record money added to a cash or bank account.',`<form id="cash-book-add-form"><div class="form-grid">${selectField('cash_account_id','Cash / bank account',accounts.map(a=>[a.id,a.name]),listData.account.id,true)}${field('amount','Amount (Rs)','','number','required min="0.01" step="0.01" data-money="true"')}${field('notes','Source / details','','text','required maxlength="500"',true)}</div><div class="error" id="form-error" hidden></div><div class="form-actions">${btn('Cancel','close-modal')}<button class="btn primary" type="submit">Add cash to cashbook</button></div></form>`);
+      modal('Add cash to cashbook','Record a loan received into a cash or bank account.',`<form id="cash-book-add-form"><div class="form-grid">${selectField('cash_account_id','Cash / bank account',accounts.map(a=>[a.id,a.name]),listData.account.id,true)}${field('amount','Amount (Rs)','','number','required min="0.01" step="0.01" data-money="true"')}${field('lender','Lender name','','text','required maxlength="150"',true)}${field('notes','Notes','','text','maxlength="500"',true)}</div><div class="error" id="form-error" hidden></div><div class="form-actions">${btn('Cancel','close-modal')}<button class="btn primary" type="submit">Add cash to cashbook</button></div></form>`);
       $('#cash-book-add-form').cashRequestKey=crypto.randomUUID();
       break;
     }

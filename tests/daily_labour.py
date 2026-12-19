@@ -23,19 +23,20 @@ def check(base,database,password):
   admin.call('save_unified_delivery',{'request_key':str(uuid.uuid4()),'dated':date,'received_date':date,'receiver':'Labour test','cash_account_id':cash,'items':[{'id':record['items'][0]['id'],'loading':['100','50'][index],'suzuki':['200','100'][index],'discount':'0','bilty_received':'0','service_received':['150','0'][index]}]},status=201)
  result=admin.call('daily_labour_expense',params={'dated':date})
  assert result['quantity']==614 and result['shah_g']==61400 and result['labour_bonus']==30000
- assert result['loading']==15000 and result['suzuki']==5000 and result['half_suzuki']==2500 and result['total']==108900
+ assert result['loading']==10000 and result['suzuki']==5000 and result['half_suzuki']==2500 and result['total']==103900
  assert len(result['incoming'])==2 and len(result['deliveries'])==2
+ assert sorted(row['loading'] for row in result['deliveries'])==[0,10000]
  db=sqlite3.connect(database)
  delivery_id=db.execute("SELECT id FROM deliveries WHERE receiver='Labour test' ORDER BY id LIMIT 1").fetchone()[0]
  item_id=db.execute('SELECT id FROM delivery_items WHERE delivery_id=?',(delivery_id,)).fetchone()[0]
  db.execute("INSERT INTO delivery_cash_receipts(delivery_id,request_key,dated,notes,created_by,request_hash) VALUES(?,?,?,?,?,?)",(delivery_id,str(uuid.uuid4()),'2035-01-03','','test','test'))
  receipt_id=db.execute('SELECT last_insert_rowid()').fetchone()[0]
- db.execute('INSERT INTO delivery_cash_receipt_lines(receipt_id,delivery_item_id,bilty_received,service_received,loading_received,suzuki_received) VALUES(?,?,?,?,?,?)',(receipt_id,item_id,0,1000,0,1000));db.commit();db.close()
- later=admin.call('daily_labour_expense',params={'dated':'2035-01-03'});assert later['suzuki']==1000 and later['half_suzuki']==500 and later['loading']==0
+ db.execute('INSERT INTO delivery_cash_receipt_lines(receipt_id,delivery_item_id,bilty_received,service_received,loading_received,suzuki_received) VALUES(?,?,?,?,?,?)',(receipt_id,item_id,0,3000,2000,1000));db.commit();db.close()
+ later=admin.call('daily_labour_expense',params={'dated':'2035-01-03'});assert later['suzuki']==1000 and later['half_suzuki']==500 and later['loading']==2000
  assert admin.call('daily_labour_expense',params={'dated':date})['suzuki']==5000
  admin.call('save_user',{'username':'labour-ops','full_name':'Labour operator','role':'operations','active':1,'permissions':['incoming.create'],'password':'Labour-operator-2026'},status=201)
- ops=Client();ops.call('login',{'username':'labour-ops','password':'Labour-operator-2026'});assert ops.call('daily_labour_expense',params={'dated':date})['total']==108900
- pending=ops.call('save_shipment',{'kind':'incoming','dated':date,'station_id':station,'truck':'PENDING-LABOUR','labour_bonus':'1000','items':[{'account_id':customer,'bilty':'LABOUR-PENDING','qty':100,'bilty_amount':'1'}]},status=201);assert pending['pending'] and ops.call('daily_labour_expense',params={'dated':date})['total']==108900
+ ops=Client();ops.call('login',{'username':'labour-ops','password':'Labour-operator-2026'});assert ops.call('daily_labour_expense',params={'dated':date})['total']==103900
+ pending=ops.call('save_shipment',{'kind':'incoming','dated':date,'station_id':station,'truck':'PENDING-LABOUR','labour_bonus':'1000','items':[{'account_id':customer,'bilty':'LABOUR-PENDING','qty':100,'bilty_amount':'1'}]},status=201);assert pending['pending'] and ops.call('daily_labour_expense',params={'dated':date})['total']==103900
  today=datetime.datetime.now(ZoneInfo('Asia/Karachi')).date().isoformat();before=admin.call('daily_labour_expense',params={'dated':today});ledger=ops.call('daily_expense')
  payment={'request_key':str(uuid.uuid4()),'period_token':ledger['period_token'],'dated':today,'amount':'150','expense_type':'labour_advance','labour_name':'Ali Khan','cash_account_id':cash,'expense_account_id':'5-501-OPS','notes':'Morning advance'}
  ops.call('save_daily_expense',{**payment,'labour_name':''},status=422)

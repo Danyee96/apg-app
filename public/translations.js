@@ -21,6 +21,8 @@ window.APG_TRANSLATIONS = {
   "Customer receivable · delivered": ["گاہکوں سے وصولی · ڈیلیور شدہ", "Customer wasooli · delivered"],
   "Goods in godown · undelivered": ["گودام میں سامان · غیر ڈیلیور شدہ", "Godown mein saman · undelivered"],
   "Customer balances are current and do not change with the selected report dates.": ["گاہکوں کے بقایا جات موجودہ ہیں اور رپورٹ کی منتخب تاریخوں سے تبدیل نہیں ہوتے۔", "Customer balances mojooda hain aur report ki tareekh se tabdeel nahi hotay."],
+  "Show all cleared history": ["تمام ادائیگیوں کا ریکارڈ دکھائیں", "Tamam adaigiyon ka record dikhayein"],
+  "Show less": ["کم دکھائیں", "Kam dikhayein"],
   "Delivered balance": ["ڈیلیور شدہ سامان کا بقایا", "Deliver shuda saman ka baqaya"],
   "Total remaining includes delivered and undelivered goods. Only delivered balances can be collected here.": ["کل بقایا میں ڈیلیور شدہ اور غیر ڈیلیور شدہ سامان شامل ہے۔ یہاں صرف ڈیلیور شدہ سامان کا بقایا وصول کیا جا سکتا ہے۔", "Kul baqaya mein delivered aur undelivered saman shamil hai. Yahan sirf delivered saman ka baqaya wasool kiya ja sakta hai."],
   "Undelivered goods balance": ["غیر ڈیلیور شدہ سامان کا بقایا", "Undelivered saman ka baqaya"],

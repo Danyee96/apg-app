@@ -11,6 +11,58 @@ function migrate_wasooli(): void {
  });
  migrate_wasooli_collection_edits();migrate_wasooli_discounts();migrate_wasooli_service_discounts();
 }
+function migrate_customer_advances(): void {
+ if(one("SELECT value FROM meta WHERE key='customer_advances_version' AND value='3'"))return;
+ transaction(function(){
+  run("CREATE TABLE IF NOT EXISTS customer_advances(collection_id INTEGER PRIMARY KEY REFERENCES wasooli_collections(id), account_id TEXT NOT NULL REFERENCES accounts(id), amount INTEGER NOT NULL CHECK(amount>0), voucher_id INTEGER NOT NULL UNIQUE REFERENCES vouchers(id))");
+  run("CREATE INDEX IF NOT EXISTS idx_customer_advances_account ON customer_advances(account_id,collection_id)");
+  run("CREATE TABLE IF NOT EXISTS customer_advance_allocations(collection_id INTEGER NOT NULL REFERENCES customer_advances(collection_id), delivery_item_id INTEGER NOT NULL REFERENCES delivery_items(id), amount INTEGER NOT NULL CHECK(amount>0), voucher_id INTEGER NOT NULL REFERENCES vouchers(id), PRIMARY KEY(collection_id,delivery_item_id))");
+  run("CREATE INDEX IF NOT EXISTS idx_customer_advance_item ON customer_advance_allocations(delivery_item_id)");
+  run("INSERT OR IGNORE INTO accounts(id,name,group_code,group_name,customer) VALUES('SYS-CUSTOMER-ADVANCE','Customer advances','SYS-ADVANCES','CUSTOMER ADVANCES',0)");
+  run("CREATE TABLE IF NOT EXISTS customer_advance_changes(collection_id INTEGER NOT NULL REFERENCES customer_advances(collection_id), amount INTEGER NOT NULL, voucher_id INTEGER PRIMARY KEY REFERENCES vouchers(id))");
+  run("CREATE TABLE IF NOT EXISTS customer_advance_reversals(collection_id INTEGER NOT NULL REFERENCES customer_advances(collection_id), delivery_item_id INTEGER NOT NULL REFERENCES delivery_items(id), amount INTEGER NOT NULL, voucher_id INTEGER PRIMARY KEY REFERENCES vouchers(id))");
+  run("CREATE TABLE IF NOT EXISTS customer_advance_applications(collection_id INTEGER NOT NULL REFERENCES customer_advances(collection_id), delivery_item_id INTEGER NOT NULL REFERENCES delivery_items(id), amount INTEGER NOT NULL, voucher_id INTEGER PRIMARY KEY REFERENCES vouchers(id))");
+  run("INSERT OR IGNORE INTO customer_advance_applications SELECT collection_id,delivery_item_id,amount,voucher_id FROM customer_advance_allocations");
+  run("INSERT OR REPLACE INTO meta VALUES('customer_advances_version','3')");
+
+ });
+}
+function customer_advance_entries(string $account): array {
+ return query("SELECT a.collection_id,a.amount,c.dated,a.amount+COALESCE((SELECT SUM(ch.amount) FROM customer_advance_changes ch WHERE ch.collection_id=a.collection_id),0)-COALESCE((SELECT SUM(x.amount) FROM customer_advance_allocations x WHERE x.collection_id=a.collection_id),0) remaining FROM customer_advances a JOIN wasooli_collections c ON c.id=a.collection_id WHERE a.account_id=? ORDER BY a.collection_id",[$account]);
+}
+function customer_advance_history(string $account): array {
+ return query('SELECT x.amount,v.dated,d.reference,i.bilty FROM customer_advance_applications x JOIN customer_advances a ON a.collection_id=x.collection_id JOIN delivery_items di ON di.id=x.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN items i ON i.id=di.item_id JOIN vouchers v ON v.id=x.voucher_id WHERE a.account_id=? UNION ALL SELECT -x.amount,v.dated,d.reference,i.bilty FROM customer_advance_reversals x JOIN customer_advances a ON a.collection_id=x.collection_id JOIN delivery_items di ON di.id=x.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN items i ON i.id=di.item_id JOIN vouchers v ON v.id=x.voucher_id WHERE a.account_id=? ORDER BY 2 DESC',[$account,$account]);
+}
+function reverse_customer_advance_allocation(array $allocation,int $amount,string $dated): void {
+ $voucher=unified_journal($dated,'Customer advance allocation reversed',[unified_entry($allocation['account_id'],$amount),unified_entry('SYS-CUSTOMER-ADVANCE',-$amount)]);
+ run('INSERT INTO customer_advance_reversals VALUES(?,?,?,?)',[$allocation['collection_id'],$allocation['delivery_item_id'],$amount,$voucher]);
+ if($amount===(int)$allocation['amount'])run('DELETE FROM customer_advance_allocations WHERE collection_id=? AND delivery_item_id=?',[$allocation['collection_id'],$allocation['delivery_item_id']]);
+ else run('UPDATE customer_advance_allocations SET amount=amount-? WHERE collection_id=? AND delivery_item_id=?',[$amount,$allocation['collection_id'],$allocation['delivery_item_id']]);
+ run('UPDATE delivery_items SET bilty_received=bilty_received-? WHERE id=?',[$amount,$allocation['delivery_item_id']]);
+}
+function reverse_bilty_advance(int $itemId): void {
+ foreach(query('SELECT x.*,a.account_id FROM customer_advance_allocations x JOIN customer_advances a USING(collection_id) WHERE delivery_item_id=?',[$itemId]) as $allocation)reverse_customer_advance_allocation($allocation,(int)$allocation['amount'],date('Y-m-d'));
+}
+function apply_customer_advances(array $invoice): int {
+ $applied=0;
+ foreach($invoice['lines'] as $line){
+  $due=max(0,(int)$line['bilty_due']-(int)$line['bilty_received']);
+  if(!$due)continue;
+  foreach(customer_advance_entries($line['account_id']) as $advance){
+   if($advance['dated']>$invoice['header']['dated'])continue;
+   $take=min($due,(int)$advance['remaining']);
+   if(!$take)continue;
+   $voucher=unified_journal($invoice['header']['dated'],'Customer advance applied · '.$invoice['header']['reference'],[unified_entry('SYS-CUSTOMER-ADVANCE',$take),unified_entry($line['account_id'],-$take)]);
+   run('INSERT INTO customer_advance_applications VALUES(?,?,?,?)',[$advance['collection_id'],$line['delivery_item_id'],$take,$voucher]);
+   run('INSERT INTO customer_advance_allocations VALUES(?,?,?,?) ON CONFLICT(collection_id,delivery_item_id) DO UPDATE SET amount=amount+excluded.amount,voucher_id=excluded.voucher_id',[$advance['collection_id'],$line['delivery_item_id'],$take,$voucher]);
+   run('UPDATE delivery_items SET bilty_received=bilty_received+? WHERE id=?',[$take,$line['delivery_item_id']]);
+   $applied+=$take;
+   $due-=$take;
+   if(!$due)break;
+  }
+ }
+ return $applied;
+}
 function migrate_wasooli_collection_edits(): void {
  if(one("SELECT value FROM meta WHERE key='wasooli_collection_edits_version'"))return;
  transaction(function(){run('CREATE TABLE IF NOT EXISTS wasooli_collection_edits(id INTEGER PRIMARY KEY AUTOINCREMENT,collection_id INTEGER NOT NULL REFERENCES wasooli_collections(id),amount INTEGER NOT NULL CHECK(amount>0),actor_id INTEGER NOT NULL REFERENCES users(id),actor_name TEXT NOT NULL,reason TEXT NOT NULL,request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');run('CREATE INDEX IF NOT EXISTS idx_wasooli_collection_edits_collection ON wasooli_collection_edits(collection_id,id)');run("CREATE TRIGGER IF NOT EXISTS wasooli_collection_edits_immutable_update BEFORE UPDATE ON wasooli_collection_edits BEGIN SELECT RAISE(ABORT,'Wasooli payment corrections cannot be edited.'); END");run("CREATE TRIGGER IF NOT EXISTS wasooli_collection_edits_immutable_delete BEFORE DELETE ON wasooli_collection_edits BEGIN SELECT RAISE(ABORT,'Wasooli payment corrections cannot be deleted.'); END");run("INSERT OR IGNORE INTO meta(key,value) VALUES('wasooli_collection_edits_version','1')");});
@@ -20,9 +72,10 @@ function wasooli_effective_collection_amount(int $id): int {
 }
 function wasooli_collection_can_correct(array $collection,array $user): bool {
  if($user['role']!=='super_admin')return false;
+
  if(!empty($collection['operator_entry_id'])&&one('SELECT e.id FROM operator_cash_entries e JOIN operator_cash_periods p ON p.id=e.period_id WHERE e.id=? AND p.closed_at IS NOT NULL',[(int)$collection['operator_entry_id']]))return false;
  if(one('SELECT 1 FROM labour_clearances WHERE created_at >= (SELECT created_at FROM wasooli_collections WHERE id=?) LIMIT 1',[(int)$collection['id']]))return false;
- $latestReceipt=(int)(one('SELECT MAX(receipt_id) id FROM wasooli_receipts WHERE collection_id=?',[(int)$collection['id']])['id']??0);if(!$latestReceipt)return false;
+ $latestReceipt=(int)(one('SELECT MAX(receipt_id) id FROM wasooli_receipts WHERE collection_id=?',[(int)$collection['id']])['id']??0);if(!$latestReceipt&&!one('SELECT 1 FROM customer_advances WHERE collection_id=?',[$collection['id']]))return false;
  return !one("SELECT 1 FROM delivery_cash_receipt_lines l JOIN delivery_cash_lines b ON b.delivery_item_id=l.delivery_item_id JOIN delivery_cash_receipts r ON r.id=l.receipt_id WHERE b.account_id=? AND r.id>? AND (l.bilty_received<>0 OR l.service_received<>0) LIMIT 1",[$collection['account_id'],$latestReceipt]);
 }
 function wasooli_recent_payments(string $account,array $user): array {
@@ -67,7 +120,18 @@ function wasooli_list(array $p): array {
  $customers=query('SELECT a.id,a.name,a.area,a.address,a.mobile,a.phone FROM accounts a'.$where.' ORDER BY '.$sort,$args);$ids=array_column($customers,'id');$byAccount=[];
  // Chunk to stay below SQLite parameter limits for large customer directories.
  foreach(array_chunk($ids,500) as $chunk)foreach(wasooli_debts($chunk) as $line){$sum=(int)$line['bilty_balance']+(int)$line['loading_balance']+(int)$line['suzuki_balance']+(int)$line['legacy_balance'];$id=$line['account_id'];$byAccount[$id]??=['outstanding'=>0,'bilty_balance'=>0,'loading_balance'=>0,'suzuki_balance'=>0,'legacy_balance'=>0,'credit'=>0,'bilties'=>0];$byAccount[$id]['credit']+=(int)$line['bilty_credit'];if($sum<=0)continue;foreach(['bilty_balance','loading_balance','suzuki_balance','legacy_balance'] as $key)$byAccount[$id][$key]+=(int)$line[$key];$byAccount[$id]['outstanding']+=$sum;$byAccount[$id]['bilties']++;}
- $rows=[];foreach($customers as $row)if(($byAccount[$row['id']]['outstanding']??0)>0)$rows[]=$row+$byAccount[$row['id']];$total=count($rows);$page=max(0,min(max(0,(int)ceil($total/30)-1),(int)($p['page']??0)));
+ $advanceBalances=[];
+ foreach(array_chunk($ids,500) as $chunk){
+  $marks=implode(',',array_fill(0,count($chunk),'?'));
+  foreach(query("SELECT a.account_id,SUM(a.amount+COALESCE((SELECT SUM(ch.amount) FROM customer_advance_changes ch WHERE ch.collection_id=a.collection_id),0)-COALESCE((SELECT SUM(x.amount) FROM customer_advance_allocations x WHERE x.collection_id=a.collection_id),0)) amount FROM customer_advances a WHERE a.account_id IN ($marks) GROUP BY a.account_id",$chunk) as $advance)$advanceBalances[$advance['account_id']]=(int)$advance['amount'];
+ }
+ $rows=[];
+ foreach($customers as $row){
+  $balance=$byAccount[$row['id']]??array_fill_keys(['outstanding','bilty_balance','loading_balance','suzuki_balance','legacy_balance','credit','bilties'],0);
+  $advance=$advanceBalances[$row['id']]??0;
+  if($balance['outstanding']>0||$advance>0)$rows[]=$row+$balance+['advance_credit'=>$advance];
+ }
+ $total=count($rows);$page=max(0,min(max(0,(int)ceil($total/30)-1),(int)($p['page']??0)));
  $pageRows=array_slice($rows,$page*30,30);$incoming=wasooli_incoming_balances(array_column($pageRows,'id'));foreach($pageRows as &$row)$row['incoming_balance']=$incoming[$row['id']]??0;unset($row);
  return ['rows'=>$pageRows,'total'=>$total,'page'=>$page,'page_size'=>30,'areas'=>query("SELECT DISTINCT area FROM accounts WHERE customer=1 AND status='A' AND TRIM(COALESCE(area,''))<>'' ORDER BY area COLLATE NOCASE")];
 }
@@ -75,12 +139,16 @@ function wasooli_details(string $account,array $user,int $page=0): array {
  $customer=wasooli_customer($account);$all=wasooli_debts([$account]);$dues=delivery_customer_dues(['account_ids'=>[$account]]);$summary=$dues['customers'][0];$unpaid=[];$totals=['bilty_balance'=>0,'loading_balance'=>0,'suzuki_balance'=>0,'legacy_balance'=>0];
  foreach($all as $line){$line['balance']=0;foreach(array_keys($totals) as $key){$totals[$key]+=(int)$line[$key];$line['balance']+=(int)$line[$key];}if($line['balance']>0)$unpaid[]=$line;}
  $summary=[...$summary,...$totals,'outstanding'=>array_sum($totals),'bilties'=>count($unpaid),'incoming_balance'=>wasooli_incoming_balances([$account])[$account]??0];$count=count($unpaid);$page=max(0,min(max(0,(int)ceil($count/50)-1),$page));$rows=array_slice(array_reverse($unpaid),$page*50,50);
+ $advances=customer_advance_entries($account);
+ $summary['advance_credit']=array_sum(array_column($advances,'remaining'));
+ $summary['credit']+=$summary['advance_credit'];
+ $summary['net_balance']=$summary['outstanding']-$summary['advance_credit'];
  $history=wasooli_recent_payments($account,$user);
  $legacyHistory=query("SELECT d.reference,d.dated,di.bilty_received+di.service_received amount,COALESCE(CAST(li.BILLTYNO AS TEXT),i.bilty) bilties,li.REC_DATE received_date FROM deliveries d JOIN delivery_items di ON di.delivery_id=d.id JOIN items i ON i.id=di.item_id LEFT JOIN legacy_IND li ON li.INDNO=di.legacy_id WHERE d.cash_workflow=0 AND i.account_id=? AND (di.bilty_received<>0 OR di.service_received<>0) ORDER BY d.dated DESC,di.id DESC LIMIT 30",[$account]);foreach($legacyHistory as $row){$date=substr((string)($row['received_date']??''),0,10);$known=(bool)preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date);$history[]=['id'=>0,'dated'=>$known?$date:$row['dated'],'date_known'=>(int)$known,'created_by'=>'Original record','reference'=>$row['reference'],'amount'=>(int)$row['amount'],'bilties'=>$row['bilties'],'wasooli_collection_id'=>0,'can_correct'=>0];}usort($history,fn($a,$b)=>strcmp($b['dated'],$a['dated'])?:((int)$b['id']<=>(int)$a['id']));$history=array_slice($history,0,30);
  $last=one('SELECT l.delivery_id FROM delivery_unified_lines l WHERE l.account_id=? ORDER BY l.delivery_id DESC LIMIT 1',[$account]);$operators=[];if($user['role']==='super_admin'){foreach(query("SELECT id,username,full_name FROM users WHERE role='operations' AND active=1 ORDER BY full_name,username") as $operator){$operator['period_token']=operator_cash_token((int)$operator['id']);$operators[]=$operator;}}else $operators[]=['id'=>$user['id'],'username'=>$user['username'],'full_name'=>$user['full_name'],'period_token'=>operator_cash_token((int)$user['id'])];
  $discountHistory=query('SELECT c.dated,w.amount,d.reference,l.bilty,c.actor_id,u.username FROM wasooli_discounts w JOIN wasooli_collections c ON c.id=w.collection_id JOIN delivery_items di ON di.id=w.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN delivery_unified_lines l ON l.delivery_item_id=di.id JOIN users u ON u.id=c.actor_id WHERE c.account_id=? ORDER BY w.id DESC LIMIT 30',[$account]);
  $serviceHistory=query("SELECT c.dated,w.amount,d.reference,l.bilty,c.actor_id,u.username,w.category FROM wasooli_service_discounts w JOIN wasooli_collections c ON c.id=w.collection_id JOIN delivery_items di ON di.id=w.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN delivery_unified_lines l ON l.delivery_item_id=di.id JOIN users u ON u.id=c.actor_id WHERE c.account_id=? ORDER BY w.id DESC LIMIT 30",[$account]);$discountHistory=array_merge($discountHistory,$serviceHistory);usort($discountHistory,fn($a,$b)=>strcmp($b['dated'],$a['dated']));
- return ['customer'=>$customer,'summary'=>$summary,'balance_version'=>shipment_version($all),'debts'=>$rows,'debt_total'=>$count,'debt_page'=>$page,'history'=>$history,'discount_history'=>$discountHistory,'has_delivery'=>(bool)$last,'operators'=>$operators,'cash_accounts'=>query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id")];
+ return ['customer'=>$customer,'advances'=>$advances,'advance_allocations'=>customer_advance_history($account),'summary'=>$summary,'balance_version'=>shipment_version($all),'debts'=>$rows,'debt_total'=>$count,'debt_page'=>$page,'history'=>$history,'discount_history'=>$discountHistory,'has_delivery'=>(bool)$last,'operators'=>$operators,'cash_accounts'=>query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id")];
 }
 function wasooli_save(array $p,array $actor): array {
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid collection request key.');$hash=shipment_version($p);
@@ -102,13 +170,18 @@ function wasooli_save(array $p,array $actor): array {
   if($separate){
    foreach(['bilty'=>['bilty_balance','bilty_received','delivery_received'],'loading'=>['loading_balance','loading_received','loading_received'],'suzuki'=>['suzuki_balance','suzuki_received','suzuki_received'],'earlier service'=>['legacy_balance','legacy_service_received','legacy_received']] as $category=>[$balanceField,$receiptField,$inputField]){
     $left=money($p,$inputField);foreach($debts as $debt){if(!empty($debt['pending_cash']))throw new RuntimeException('A delivery for this customer has cash awaiting approval. Resolve it before collecting.',409);$take=min($left,(int)$debt[$balanceField]);if($take){$deliveryId=(int)$debt['delivery_id'];$lineId=(int)$debt['delivery_item_id'];$targets[$deliveryId][$lineId][$receiptField]=($targets[$deliveryId][$lineId][$receiptField]??0)+$take;$left-=$take;$remaining-=$take;}if(!$left)break;}
-    if($left)throw new InvalidArgumentException(ucfirst($category).' received cannot exceed its separate remaining balance.');
+    if($left&&$category!=='bilty')throw new InvalidArgumentException(ucfirst($category).' received cannot exceed its separate remaining balance.');
+    if($left&&empty($p['confirm_credit']))throw new InvalidArgumentException('Confirm the excess customer credit before saving.');
    }
   }else{
 foreach($debts as $debt){if(!empty($debt['pending_cash']))throw new RuntimeException('A delivery for this customer has cash awaiting approval. Resolve it before collecting.',409);$deliveryId=(int)$debt['delivery_id'];$lineId=(int)$debt['delivery_item_id'];foreach(['bilty_balance'=>'bilty_received','loading_balance'=>'loading_received','suzuki_balance'=>'suzuki_received','legacy_balance'=>'legacy_service_received'] as $balanceField=>$receiptField){$take=min($remaining,(int)$debt[$balanceField]);if($take){$targets[$deliveryId][$lineId][$receiptField]=($targets[$deliveryId][$lineId][$receiptField]??0)+$take;$remaining-=$take;}if(!$remaining)break;}if(!$remaining)break;}
   if($remaining){if($targets){$deliveryId=array_key_last($targets);$lineId=array_key_last($targets[$deliveryId]);}else{$last=one("SELECT l.delivery_id,l.delivery_item_id FROM delivery_unified_lines l WHERE l.account_id=? AND NOT EXISTS(SELECT 1 FROM cash_collection_submissions s WHERE s.delivery_id=l.delivery_id AND s.status='pending') ORDER BY l.delivery_id DESC,l.delivery_item_id DESC LIMIT 1",[$customer['id']]);if(!$last)throw new InvalidArgumentException('This customer has no eligible delivered bilty to receive a payment against.');$deliveryId=(int)$last['delivery_id'];$lineId=(int)$last['delivery_item_id'];}$targets[$deliveryId][$lineId]['bilty_received']=($targets[$deliveryId][$lineId]['bilty_received']??0)+$remaining;}
   }
   $notes=text($p,'notes',500);run('INSERT INTO wasooli_collections(request_key,request_hash,account_id,operator_id,actor_id,dated,amount,cash_account_id,notes) VALUES(?,?,?,?,?,?,?,?,?)',[$key,$hash,$customer['id'],$owner['id'],$actor['id'],$dated,$amount,$cash,$notes]);$collection=(int)db()->lastInsertId();
+  if($separate&&$remaining){
+   $voucher=delivery_system_voucher('RV',$dated,'Wasooli advance · '.$customer['name'],[[$cash,$remaining,0],['SYS-CUSTOMER-ADVANCE',0,$remaining]]);
+   run('INSERT INTO customer_advances VALUES(?,?,?,?)',[$collection,$customer['id'],$remaining,$voucher]);
+  }
   foreach($discounts as $part){$voucher=unified_journal($dated,'Daily Wasooli discount · '.$customer['name'],[unified_entry($customer['id'],-$part['amount']),unified_entry('SYS-BILTY-CLEARING',$part['amount'])]);run('INSERT INTO wasooli_discounts(collection_id,delivery_item_id,amount,voucher_id) VALUES(?,?,?,?)',[$collection,$part['delivery_item_id'],$part['amount'],$voucher]);audit('discount on wasooli','delivery',$part['delivery_id']);}
   foreach($serviceDiscounts as $part){$category=strtoupper($part['category']);$voucher=unified_journal($dated,'Daily Wasooli '.strtolower($category).' discount · '.$customer['name'],[unified_entry('SYS-'.$category.'-RECEIVABLE',-$part['amount']),unified_entry('SYS-'.$category.'-CLEARING',$part['amount'])]);run('INSERT INTO wasooli_service_discounts(collection_id,delivery_item_id,category,amount,voucher_id) VALUES(?,?,?,?,?)',[$collection,$part['delivery_item_id'],$part['category'],$part['amount'],$voucher]);audit('service discount on wasooli','delivery',$part['delivery_id']);}
   foreach($targets as $deliveryId=>$allocation){unified_adopt($deliveryId);$invoice=delivery_cash_invoice($deliveryId);$items=[];foreach($invoice['lines'] as $line){$part=$allocation[(int)$line['delivery_item_id']]??[];$entry=['id'=>$line['delivery_item_id']];foreach(['bilty_received','loading_received','suzuki_received','legacy_service_received'] as $field)$entry[$field]=amount_decimal($part[$field]??0);$items[]=$entry;}$receipt=unified_record_cash(['delivery_id'=>$deliveryId,'version'=>$invoice['version'],'request_key'=>'wasooli-'.hash('sha256',$key.'-'.$deliveryId),'dated'=>$dated,'cash_account_id'=>$cash,'notes'=>mb_substr('Daily Wasooli · '.$customer['name'].($notes?' · '.$notes:''),0,500),'items'=>$items],$actor,true,0,false);run('INSERT INTO wasooli_receipts(collection_id,receipt_id) VALUES(?,?)',[$collection,$receipt['id']]);}
@@ -131,11 +204,33 @@ function wasooli_correct_collection(array $p,array $admin): array {
   $amount=money($p,'amount');if(!$amount)throw new InvalidArgumentException('Corrected payment amount must be greater than zero.');
   $reason=text($p,'reason',1000,true);$oldAmount=wasooli_effective_collection_amount($id);$delta=$amount-$oldAmount;
   $dated=date('Y-m-d');$cash=(string)$collection['cash_account_id'];$memo='Wasooli correction · '.$collection['id'].' · '.$collection['account_id'];
+  $advance=one('SELECT a.*,a.amount+COALESCE((SELECT SUM(ch.amount) FROM customer_advance_changes ch WHERE ch.collection_id=a.collection_id),0) effective FROM customer_advances a WHERE collection_id=?',[$id]);
+  if($advance&&$delta<0){
+   $reduction=min(-$delta,(int)$advance['effective']);
+   if($reduction){
+    $allocations=query('SELECT x.*,a.account_id FROM customer_advance_allocations x JOIN customer_advances a USING(collection_id) WHERE collection_id=? ORDER BY x.voucher_id DESC',[$id]);
+    $reverse=max(0,$reduction-(int)$advance['effective']+array_sum(array_column($allocations,'amount')));
+    foreach($allocations as $allocation){
+     if(!$reverse)break;
+     $take=min($reverse,(int)$allocation['amount']);
+     reverse_customer_advance_allocation($allocation,$take,$dated);
+     $reverse-=$take;
+    }
+    $voucher=delivery_system_voucher('PV',$dated,$memo.' · Advance',[unified_entry('SYS-CUSTOMER-ADVANCE',$reduction),unified_entry($cash,-$reduction)]);
+    run('INSERT INTO customer_advance_changes VALUES(?,?,?)',[$id,-$reduction,$voucher]);
+    $delta+=$reduction;
+   }
+  }
   if($delta>0){
    $debts=wasooli_debts([$collection['account_id']]);$remaining=$delta;$targets=[];
    foreach($debts as $debt){if(!empty($debt['pending_cash']))throw new RuntimeException('A delivery for this customer has cash awaiting approval. Resolve it before correcting the payment.',409);
     foreach(['bilty_balance'=>'bilty_received','loading_balance'=>'loading_received','suzuki_balance'=>'suzuki_received','legacy_balance'=>'legacy_service_received'] as $balance=>$field){$take=min($remaining,(int)$debt[$balance]);if($take){$targets[(int)$debt['delivery_id']][(int)$debt['delivery_item_id']][$field]=($targets[(int)$debt['delivery_id']][(int)$debt['delivery_item_id']][$field]??0)+$take;$remaining-=$take;}if(!$remaining)break;}
     if(!$remaining)break;
+   }
+   if($remaining&&$advance){
+    $voucher=delivery_system_voucher('RV',$dated,$memo.' · Advance',[unified_entry($cash,$remaining),unified_entry('SYS-CUSTOMER-ADVANCE',-$remaining)]);
+    run('INSERT INTO customer_advance_changes VALUES(?,?,?)',[$id,$remaining,$voucher]);
+    $remaining=0;
    }
    if($remaining){$last=one('SELECT l.delivery_id,l.delivery_item_id FROM delivery_unified_lines l WHERE l.account_id=? ORDER BY l.delivery_id DESC,l.delivery_item_id DESC LIMIT 1',[$collection['account_id']]);if(!$last)throw new InvalidArgumentException('This customer has no delivered bilty for the corrected payment.');$targets[(int)$last['delivery_id']][(int)$last['delivery_item_id']]['bilty_received']=($targets[(int)$last['delivery_id']][(int)$last['delivery_item_id']]['bilty_received']??0)+$remaining;}
    foreach($targets as $deliveryId=>$allocation){$invoice=delivery_cash_invoice((int)$deliveryId);$items=[];foreach($invoice['lines'] as $line){$part=$allocation[(int)$line['delivery_item_id']]??[];$items[]=['id'=>$line['delivery_item_id'],'bilty_received'=>amount_decimal((int)($part['bilty_received']??0)),'loading_received'=>amount_decimal((int)($part['loading_received']??0)),'suzuki_received'=>amount_decimal((int)($part['suzuki_received']??0)),'legacy_service_received'=>amount_decimal((int)($part['legacy_service_received']??0))];}

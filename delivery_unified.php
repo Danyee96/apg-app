@@ -173,6 +173,7 @@ function shipment_correct_delivery_customer(int $itemId,string $oldAccount,strin
  $stored=one('SELECT account_id FROM delivery_cash_lines WHERE delivery_item_id=?',[$delivery['line_id']]);
  if($stored&&$stored['account_id']===$newAccount)return;
  if(!$stored&&$oldAccount===$newAccount)return;
+ if(one('SELECT 1 FROM customer_advance_allocations WHERE delivery_item_id=?',[$delivery['line_id']])||one('SELECT 1 FROM customer_advances a JOIN wasooli_receipts w ON w.collection_id=a.collection_id JOIN delivery_cash_receipt_lines r ON r.receipt_id=w.receipt_id WHERE r.delivery_item_id=? AND r.bilty_received<>0',[$delivery['line_id']]))throw new RuntimeException('This bilty is linked to a customer advance and cannot be reassigned.',409);
  if(!can_access($user,'deliveries.edit'))throw new RuntimeException('Delivery edit permission is required to change the customer on delivered goods.',403);
  if(str_starts_with($delivery['reference'],'OPENING-'))throw new InvalidArgumentException('Opening balances cannot be reassigned through incoming goods.');
  if(!(int)$delivery['cash_workflow']||$delivery['legacy_id']!==null)throw new InvalidArgumentException('This imported delivery needs its original accounting reconciled before changing its customer.');
@@ -232,6 +233,8 @@ function unified_edit(int $id,array $p,array $user): void {
  if($dated!==$header['dated']&&($invoice['receipts']||!empty($header['assessment_complete'])))throw new RuntimeException('Cash processing has started. The handover date is locked.',409);
  $input=$p['items']??[];if(count($input)!==count($invoice['lines']))throw new InvalidArgumentException('Keep the original bilties in this delivery.');$allowed=array_column($invoice['lines'],null,'delivery_item_id');$seen=[];$entries=[];
  foreach($input as $row){$lineId=(int)($row['id']??0);if(!isset($allowed[$lineId])||isset($seen[$lineId]))throw new InvalidArgumentException('Keep the original bilties in this delivery.');$seen[$lineId]=true;$old=$allowed[$lineId];$discount=money($row,'discount');if((int)$old['advance']>0&&$discount!==(int)$old['discount'])throw new InvalidArgumentException('Discount cannot be changed for a bilty with a bilty advance.');$loading=money($row,'loading');$suzuki=money($row,'suzuki');
+  if($discount!==(int)$old['discount'])reverse_bilty_advance($lineId);
+
   if($discount!==$old['discount']||$loading!==$old['loading']||$suzuki!==$old['suzuki']){$changed=true;if(!can_access($user,'deliveries.edit'))throw new RuntimeException('You do not have permission to edit deliveries.',403);$delta=(int)$old['discount']-$discount;if($header['posted_voucher_id']!==null||!empty($header['assessment_complete'])){$entries[]=unified_entry($old['account_id'],$delta);$entries[]=unified_entry('SYS-BILTY-CLEARING',-$delta);foreach(['LOADING'=>$loading-(int)$old['loading'],'SUZUKI'=>$suzuki-(int)$old['suzuki']] as $category=>$difference){$control=$header['legacy_services']?'LEGACY-SERVICE':$category;$entries[]=unified_entry('SYS-'.$control.'-RECEIVABLE',$difference);$entries[]=unified_entry('SYS-'.$category.'-CLEARING',-$difference);}}
    run('UPDATE delivery_items SET discount=?,loading_charge=?,suzuki_charge=? WHERE id=?',[$discount,$loading,$suzuki,$lineId]);run('UPDATE delivery_cash_lines SET bilty_due=bilty_due+?,service_due=? WHERE delivery_item_id=?',[$delta,$loading+$suzuki,$lineId]);}
  }
@@ -297,6 +300,7 @@ function unified_correct_bilty_receipt(array $invoice,array $row,array $user,str
  run('CREATE TABLE IF NOT EXISTS delivery_bilty_corrections(receipt_id INTEGER PRIMARY KEY REFERENCES delivery_cash_receipts(id),delivery_item_id INTEGER NOT NULL REFERENCES delivery_items(id),source_receipt_id INTEGER NOT NULL REFERENCES delivery_cash_receipts(id),corrected_amount INTEGER NOT NULL)');
  $last=one('SELECT r.*,l.bilty_received FROM delivery_cash_receipts r JOIN delivery_cash_receipt_lines l ON l.receipt_id=r.id WHERE l.delivery_item_id=? AND l.bilty_received<>0 ORDER BY r.id DESC LIMIT 1',[$id]);
  $snapshot=one('SELECT * FROM delivery_last_bilty_receipts WHERE delivery_item_id=?',[$id]);if($snapshot&&$last&&(int)$last['id']>(int)$snapshot['receipt_floor'])$snapshot=null;
+ if($last&&one('SELECT 1 FROM wasooli_receipts w JOIN customer_advances a ON a.collection_id=w.collection_id WHERE w.receipt_id=?',[$last['id']]))throw new RuntimeException('Correct the full payment in Wasooli to include its customer advance.',409);
  $expected=money($row,'bilty_correction_previous');$replacement=money($row,'bilty_correction_amount');
  $correction=$last?one('SELECT * FROM delivery_bilty_corrections WHERE receipt_id=? AND delivery_item_id=?',[$last['id'],$id]):null;
  $source=$correction?one('SELECT * FROM delivery_cash_receipts WHERE id=?',[$correction['source_receipt_id']]):$last;
@@ -354,6 +358,7 @@ foreach(['bilty_received','loading_received','suzuki_received','legacy_service_r
   if($total>0&&!$pending){if($user['role']!=='super_admin'&&!can_submit_delivery_cash($user))throw new RuntimeException('Walk-in delivery requires cash receiving access.',403);$cash=['delivery_id'=>$id,'version'=>$invoice['version'],'request_key'=>'unified-cash-'.hash('sha256',$key),'dated'=>!empty($p['received_date'])?day($p,'received_date'):date('Y-m-d'),'cash_account_id'=>text($p,'cash_account_id',40),'notes'=>text($p,'notes',500),'items'=>$cashItems,'initial'=>$initial];$recorded=unified_record_cash($cash,$user,true);$result['pending_cash']=!empty($recorded['pending']);$result['cash_id']=$recorded['id'];}
   // Outstanding delivery amounts must belong to a complete customer account.
   // Keep promotion in this transaction so a failed delivery never changes the customer.
+  if(!$pending)$result['advance_applied']=apply_customer_advances(delivery_cash_invoice($id));
   $remainingInvoice=delivery_cash_invoice($id);$promotions=$p['temporary_customers']??[];
   if(!is_array($promotions))throw new InvalidArgumentException('Invalid customer details.');
   $needs=[];foreach($remainingInvoice['lines'] as $line){$customer=one('SELECT id,name,temporary FROM accounts WHERE id=?',[$line['account_id']]);if($customer&&!empty($customer['temporary'])&&(max(0,(int)$line['bilty_due']-(int)$line['bilty_received'])+(int)$line['service_outstanding'])>0)$needs[$customer['id']]=$customer;}

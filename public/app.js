@@ -2137,6 +2137,7 @@ async function saveBilty(mode) {
   shipmentForm();
   toast("Bilty " + i.bilty + " added to the shipment list.");
   if (mode === "another") openBilty();
+  else if(currentForm.kind==="incoming")$("#shipment-form [type=submit]")?.focus();
 }
 function goodsCatalog() {return lookups.goods_catalog || {categories:[],subcategories:[]};}
 function goodsTypeLabel(item) {return item.goods_subcategory_name || goodsCatalog().subcategories.find(row=>String(row.id)===String(item.goods_subcategory_id))?.name || item.goods_custom || item.goods_type || "";}

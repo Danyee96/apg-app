@@ -948,7 +948,7 @@ function bookingDispatchList(rows) {
   return rows.length ? `<div class="booking-records">${rows.map(row=>`<article class="booking-record">
     <div><strong>BD-${row.id}</strong><small>${fmtdate(row.dated)} · ${esc(row.station)}</small></div>
     <div><strong>${esc(row.truck)}</strong><small>${esc(row.driver)} · ${num(row.bilties)} bilties</small></div>
-    <div>${row.amount<0 ? `<strong>Paid to driver ${cash(-row.amount)}</strong>` : `<strong>Due ${cash(row.amount)}</strong><small>Received ${cash(row.collected)}</small><small>Outstanding ${cash(row.outstanding)}</small>`}</div>
+    <div>${row.amount<0 ? `<strong>Paid to driver ${cash(-row.amount)}</strong>` : `<strong class="booking-outstanding">Outstanding ${cash(row.outstanding)}</strong><small>Total due ${cash(row.amount)}</small><small>Received ${cash(row.collected)}</small>`}</div>
     <div class="buttons"><button type="button" class="btn" data-action="booking-dispatch-detail" data-id="${row.id}">${icon('eye')}Details</button>
     ${Number(row.outstanding)>0&&can('booking.create') ? `<button type="button" class="btn primary" data-action="booking-receive" data-id="${row.id}">Receive cash</button>` : ''}</div></article>`).join('')}</div>` : empty('No booking deliveries found.');
 }
@@ -4179,6 +4179,36 @@ document.addEventListener("submit", async (e) => {
   }
 });
 
+function incomingFocusNext(field, backwards = false) {
+  const form=field.form;
+  const fields=[...form.querySelectorAll('input:not([type=hidden]),select,textarea,[type=submit]')]
+    .filter(control=>!control.disabled&&!control.readOnly&&control.getClientRects().length&&!control.closest('[hidden]'));
+  const next=fields[fields.indexOf(field)+(backwards?-1:1)];
+  if(next){next.focus();if(['text','tel','search','number'].includes(next.type))next.select?.();}
+}
+document.addEventListener('keydown',event=>{
+  if(currentForm?.kind!=='incoming'||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey)return;
+  const field=event.target;
+  if(!field.matches('#shipment-form input:not([type=hidden]),#shipment-form select,#bilty-form input:not([type=hidden]),#bilty-form select'))return;
+  if(event.key!=='Enter'&&event.key!=='Tab')return;
+  if(event.key==='Enter'&&event.shiftKey)return;
+  if(field.closest('#quick-customer-form')&&!field.closest('#quick-customer-form[hidden]'))return;
+  if(event.key==='Enter'){
+    if(field.id==='bilty-customer-search'&&!$('#bilty-customer-results').hidden&&pickerIndex>=0&&pickerMatches[pickerIndex]){
+      selectBiltyCustomer(pickerMatches[pickerIndex].id);
+    }
+    if(field.id==='bilty-goods-search'&&!$('#bilty-goods-results').hidden&&goodsPickerMatches.length){
+      const match=goodsPickerMatches[Math.max(0,goodsPickerIndex)];
+      selectGoodsType(match.id);
+      if(String(match.id)==='other'){event.preventDefault();event.stopImmediatePropagation();return;}
+    }
+  }
+  if(field.id==='bilty-customer-search')hideCustomerSuggestions();
+  if(field.id==='bilty-goods-search')hideGoodsSuggestions();
+  event.preventDefault();event.stopImmediatePropagation();
+  if(!event.repeat)incomingFocusNext(field,event.key==='Tab'&&event.shiftKey);
+},true);
+
 document.addEventListener("keydown", (e) => {
   if (
     e.key === "Enter" &&
@@ -4513,6 +4543,17 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   const shortcut=(e.code.startsWith("Key")?e.code.slice(3):e.key).toLowerCase();
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&shortcut==="a"&&currentForm?.kind==="incoming"&&currentForm.step===1){
+    e.preventDefault();
+    if(!e.repeat&&!$("#modal").open&&!$("#print-preview").open&&!biltyDraft)openBilty();
+    return;
+  }
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&shortcut==="n"&&state.view==="incoming"){
+    e.preventDefault();
+    if(e.repeat||currentForm||$("#modal").open||$("#print-preview").open||!can("incoming.create"))return;
+    newShipment("incoming");
+    return;
+  }
   if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&["h","i","d","e","b","c"].includes(shortcut)){
     e.preventDefault();
     if(e.repeat)return;

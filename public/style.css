@@ -5512,3 +5512,4 @@ html[dir="rtl"] .wasooli-customer.wasooli-selected { box-shadow:inset -4px 0 #08
 }
 .booking-advance { gap: 8px; }
 .booking-advance output { color: #49685e; font-weight: 600; }
+.booking-outstanding { color: #087f75; font-size: 1.12em; }

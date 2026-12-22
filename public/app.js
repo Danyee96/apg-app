@@ -1984,6 +1984,7 @@ function openBilty(index = null) {
   $("#modal").classList.add("bilty-dialog");
   updateGoodsOptions();
   updateBiltyTotals();
+  $("#bilty-customer-search").focus();
 }
 function readBiltyDraft() {
   const form = $("#bilty-form");

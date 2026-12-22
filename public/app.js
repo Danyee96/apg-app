@@ -164,6 +164,8 @@ function canView(view) {
     overview: "overview.view",
     incoming: "incoming.view",
     booking: "booking.view",
+    "booking-delivery": "booking.view",
+    "booking-ledger": "booking.view",
     deliveries: "deliveries.view",
     customers: "customers.view",
     "customer-goods-ledger": "customers.view",
@@ -222,6 +224,9 @@ function actionAllowed(action, el) {
     customer: "customers.view",
     "new-incoming": "incoming.create",
     "new-booking": "booking.create",
+    "booking-add": "booking.create",
+    "booking-dispatch-add": "booking.create",
+    "booking-receive": "booking.create",
     "delivery-new": "deliveries.create",
     "record-delivery": "deliveries.create",
     "new-voucher": "vouchers.create",
@@ -303,7 +308,8 @@ function navigationHub() {
     "goods-analytics": "Compare goods quantities by category and subcategory.",
     "pending-incoming": "Incoming goods awaiting super admin review and approval.",
     "pending-deliveries": "Delivery goods awaiting super admin review and approval.",
-    booking: "Manage outgoing shipments and their bilties.",
+    booking: "Book outgoing goods by destination.",
+    "booking-delivery": "Assign bilties to a vehicle and settle with the driver.",
     deliveries: "Review handovers, receivers and cash collected.",
     "delivery-cash": "Receive delivery cash and track customer balances.",
     "pending-cash": "Cash collections awaiting admin approval.",
@@ -445,6 +451,8 @@ const navs = [
   ["pending-incoming", "clock", "Pending incoming goods"],
   ["pending-deliveries", "clock", "Pending delivery goods"],
   ["booking", "booking", "Bookings"],
+  ["booking-delivery", "truck", "Booking Delivery"],
+  ["booking-ledger", "wallet", "Booking Ledger"],
   ["deliveries", "truck", "Delivery goods"],
   ["customers", "users", "Customers"],
   ["customer-goods-ledger", "report", "Customer ledger"],
@@ -533,7 +541,7 @@ function sidebarNavigation() {
   return '<div class="nav-label">OPERATIONS</div>'+['navigation','overview'].map(link).join('')+
     group('nav-incoming','Incoming goods','incoming',['incoming','pending-incoming'])+
     link('deliveries')+
-    link('booking')+group('nav-customers','Customers','users',['customers','customer-goods-ledger','temporary-customers'])+
+    group('nav-booking','Bookings','booking',['booking','booking-delivery','booking-ledger'])+group('nav-customers','Customers','users',['customers','customer-goods-ledger','temporary-customers'])+
     '<div class="nav-label">FINANCE & WORKSPACE</div>'+group('nav-daily','Expenses','wallet',['admin-expense','daily-expense','daily-wasooli','daily-labour-expense'])+group('nav-accounts','Accounts','wallet',[],can('ledger.view')?Object.entries(lookups.expense_categories||{}).filter(([code,group])=>group.visible).map(([code,group])=>[code,group.name]).map(([code,name])=>`<button class="nav-link" data-action="expense-category" data-category="${esc(code)}">${icon('wallet')}<span>${esc(name)}</span></button>`).join(''):'')+group('nav-accounts-reports','Reports','wallet',['account-overview','loan-report'],(can('ledger.view')?`<button class="nav-link" data-action="financial-report" data-report="cashbook">${icon('wallet')}<span>Cash Book</span></button>`:'')+(can('reports.view')?`<button class="nav-link" data-action="financial-report" data-report="profit">${icon('report')}<span>Profit and Loss</span></button>`:''))+group('nav-settings','Settings','settings',['settings','backups','users','profile','archive'],group('nav-goods-settings','Goods Settings','box',['goods-analytics','goods-categories']));
 }
 function mobileNavigation() {
@@ -736,8 +744,12 @@ async function render() {
       case "pending-incoming":
         html = await pendingIncoming();
         break;
-      case "incoming":
+      case "booking-ledger":
+      case "booking-delivery":
       case "booking":
+        html = await bookingPage();
+        break;
+      case "incoming":
         html = await shipments();
         break;
       case "pending-cash":
@@ -890,6 +902,150 @@ function shipmentTable(rows, withKind = true, showTruckRent = false) {
   return rows.length
     ? `<div class="table-scroll shipment-list-table"><table><thead><tr><th>Reference</th><th>Date</th><th>Station / truck</th><th class="number">Bilties</th>${withKind ? '<th class="number">Bilty total</th>' : "<th>Type</th>"}${showTruckRent ? '<th class="number">Truck rent balance</th>' : ''}<th></th></tr></thead><tbody>${rows.map((r) => `<tr><td><button class="link" data-action="shipment" data-id="${r.id}">${esc(r.reference)}</button>${r.legacy_id ? "<small>Original record</small>" : ""}</td><td>${fmtdate(r.dated)}</td><td><strong>${esc(r.station || "Not recorded")}</strong><small>${esc(r.truck || "No truck recorded")}</small></td><td class="number">${num(r.item_count)}</td><td class="${withKind ? "number" : ""}">${withKind ? cash(r.total) : tag(r.kind === "incoming" ? "Incoming" : "Booking", r.kind === "incoming" ? "green" : "")}</td>${showTruckRent ? `<td class="number"><strong>${cash(Number(r.truck_rent||0))}</strong></td>` : ""}<td><button class="icon-btn" data-action="shipment" data-id="${r.id}" aria-label="Open shipment ${esc(r.reference)}">${icon("chevron")}</button></td></tr>`).join("")}</tbody></table></div><div class="shipment-mobile-list">${rows.map(r=>`<button type="button" class="shipment-mobile-card" data-action="shipment" data-id="${r.id}" aria-label="Open shipment ${esc(r.reference)}"><span class="shipment-mobile-header"><strong>${esc(r.reference)}</strong><span>${fmtdate(r.dated)}</span></span><span class="shipment-mobile-location"><strong>${esc(r.station||'Not recorded')}</strong><span>${esc(r.truck||'No truck recorded')}</span></span><span class="shipment-mobile-facts"><span><small>Bilties</small><b>${num(r.item_count)}</b></span><span><small>${withKind?'Bilty total':'Type'}</small><b>${withKind?cash(r.total):esc(r.kind==='incoming'?'Incoming':'Booking')}</b></span>${showTruckRent?`<span><small>Truck rent balance</small><b>${cash(Number(r.truck_rent||0))}</b></span>`:''}</span><span class="shipment-mobile-open">View details ${icon('chevron')}</span></button>`).join('')}</div>`
     : empty();
+}
+let bookingTab = 'goods', bookingStation = '', bookingSearch = '', bookingDriverSearch = '', bookingDriverStatus = '';
+
+function bookingTabButton(value, label) {
+  return `<button type="button" class="btn ${bookingTab === value ? 'primary' : ''}" data-action="booking-tab" data-id="${value}" aria-pressed="${bookingTab === value}">${label}</button>`;
+}
+async function bookingPage() {
+  if(state.view==='booking-ledger')bookingTab='ledger';
+  else if(state.view==='booking-delivery')bookingTab='dispatches';
+  else if(bookingTab!=='original')bookingTab='goods';
+  const filters = {station_id: bookingStation, search: bookingSearch, page: state.page};
+  const workspace = await api('booking_workspace', null, {...filters, page: bookingTab === 'goods' ? state.page : 0});
+  const result = bookingTab === 'ledger'
+    ? await api('booking_ledger',null,{...filters,search:bookingDriverSearch,status:bookingDriverStatus})
+    : bookingTab === 'dispatches'
+    ? await api('booking_dispatches', null, filters)
+    : bookingTab === 'original' ? await api('shipments', null, params({kind:'booking'})) : workspace;
+  state.page = result.page;
+  const isGoods = bookingTab === 'goods';
+  const isLedger = bookingTab === 'ledger';
+  return head(isLedger?'Booking Ledger':'Bookings',isLedger?'Review driver balances and record payments.':'Book goods by destination and settle selected bilties with the driver.',
+    can('booking.create') ? btn('New booking','booking-add',isGoods,'plus')+' '+btn('Add vehicle','booking-dispatch-add',!isGoods,'truck') : '') +
+    `<div class="buttons booking-tabs">${bookingTabButton('goods','Booked goods')}${bookingTabButton('dispatches','Booking Delivery')}${bookingTabButton('ledger','Booking Ledger')}${bookingTabButton('original','Previous bookings')}</div>
+    ${isGoods ? `<section class="panel"><div class="panel-head"><h2>Awaiting dispatch by station</h2></div><div class="booking-stations">${workspace.station_totals.map(s=>`<button type="button" class="btn booking-station ${String(s.id)===bookingStation?'primary':''}" data-action="booking-station" data-id="${s.id}"><strong>${esc(s.name)}</strong><span>${num(s.bilties)} bilties · ${num(s.qty)} items</span><span>${cash(Number(s.freight)+Number(s.labour)+Number(s.godown))}</span><small>Bilty ${cash(s.freight)} · Labour ${cash(s.labour)} · Godown ${cash(s.godown)}</small><small>Kharcha ${cash(s.expense)} · Advance ${cash(s.advance)}</small></button>`).join('') || '<p class="note">No booked goods awaiting dispatch.</p>'}</div></section>` : ''}
+    ${isLedger ? bookingSettlementMetrics([['Driver amount due',result.summary.amount],['Received',result.summary.collected],['Outstanding',result.summary.outstanding]]) : ''}
+    <section class="panel booking-list">
+    ${bookingTab==='original' ? searchBar('Search reference, truck, driver or bilty…', '', true)+shipmentTable(result.rows) : `<form id="booking-filter" class="booking-filter">
+      ${selectField('station_id','Destination station',[['','All stations'],...workspace.stations.map(s=>[s.id,s.name])],bookingStation)}
+      ${isGoods ? field('search','Find booked goods',bookingSearch,'search','placeholder="Bilty, party or goods…"') : ''}
+      ${isLedger ? field('driver_search','Find a driver or trip',bookingDriverSearch,'search','placeholder="Driver, phone, truck or delivery…"')+selectField('driver_status','Payment status',[['','All trips'],['outstanding','Outstanding'],['settled','Settled']],bookingDriverStatus) : ''}
+      <button class="btn" type="submit">Apply filters</button>
+    </form>${isGoods ? bookingGoodsList(result.rows) : bookingDispatchList(result.rows)}`}
+    ${pagination(result)}</section>`;
+}
+function bookingGoodsList(rows, selectable = false) {
+  return rows.length ? `<div class="booking-records">${rows.map(row => `<article class="booking-record">
+    <div>${selectable ? `<label class="booking-choice"><input type="checkbox" name="items" value="${row.id}"> Bilty ${esc(row.bilty)}</label>` : `<strong>Bilty ${esc(row.bilty)}</strong>`}<small>${fmtdate(row.dated)}${row.station ? ' · '+esc(row.station) : ''}</small></div>
+    <div><strong>${esc(row.sender)} → ${esc(row.receiver)}</strong>${row.sender_phone || row.receiver_phone ? `<small>${esc(row.sender_phone || '—')} → ${esc(row.receiver_phone || '—')}</small>` : ''}<small>${esc(row.detail)} · Qty ${num(row.qty)}</small></div>
+    <div><strong>${cash(Number(row.freight)+Number(row.labour)+Number(row.godown))}</strong><small>Bilty ${cash(row.freight)} · Labour ${cash(row.labour)} · Godown ${cash(row.godown)}</small><small>Kharcha ${cash(row.expense)} · Bilty advance ${cash(row.advance)}</small>${Number(row.advance)>0?`<small>Bilty amount left to collect ${cash(Number(row.freight)-Number(row.advance))}</small>`:''}</div>
+    ${selectable ? '' : tag(row.dispatch_id?'Dispatched':'Awaiting dispatch',row.dispatch_id?'green':'orange')}
+  </article>`).join('')}</div>` : empty('No booked goods found.');
+}
+function bookingDispatchList(rows) {
+  return rows.length ? `<div class="booking-records">${rows.map(row=>`<article class="booking-record">
+    <div><strong>BD-${row.id}</strong><small>${fmtdate(row.dated)} · ${esc(row.station)}</small></div>
+    <div><strong>${esc(row.truck)}</strong><small>${esc(row.driver)} · ${num(row.bilties)} bilties</small></div>
+    <div>${row.amount<0 ? `<strong>Paid to driver ${cash(-row.amount)}</strong>` : `<strong>Due ${cash(row.amount)}</strong><small>Received ${cash(row.collected)}</small><small>Outstanding ${cash(row.outstanding)}</small>`}</div>
+    <div class="buttons"><button type="button" class="btn" data-action="booking-dispatch-detail" data-id="${row.id}">${icon('eye')}Details</button>
+    ${Number(row.outstanding)>0&&can('booking.create') ? `<button type="button" class="btn primary" data-action="booking-receive" data-id="${row.id}">Receive cash</button>` : ''}</div></article>`).join('')}</div>` : empty('No booking deliveries found.');
+}
+function bookingAmount(name,label) {
+  return field(name,label,'','number','min="0" step="0.01" max="9999999999.99" inputmode="decimal" placeholder="0"');
+}
+async function bookingForm(dispatch) {
+  const data = await api('booking_workspace',null,{});
+  const station = selectField('station_id','Destination station *',[['','Choose station'],...data.stations.filter(s=>s.status==='A').map(s=>[s.id,s.name])],bookingStation,true);
+  const account = selectField('cash_account_id','Cash / bank account *',data.cash_accounts.map(a=>[a.id,a.name]),'1-101-001',true);
+  const date = field('dated',dispatch?'Dispatch / settlement date *':'Booking date *',today(),'date',`required max="${today()}"`);
+  const contact = (name,label)=>field(name,label,'','tel','maxlength="40"');
+  const fields = dispatch
+    ? [date,station,field('truck','Truck number *','','text','required maxlength="60"'),field('driver','Driver name *','','text','required maxlength="100"'),contact('driver_mobile','Driver mobile'),field('driver_cnic','Driver CNIC'),field('challan','Challan number'),account,field('remarks','Remarks','','text','maxlength="500"',true)]
+    : [field('bilty','Bilty number *','','text','required maxlength="60"'),station,date,field('qty','Quantity *','1','number','required min="1" max="1000000" step="1"'),field('sender','Sender name *','','text','required maxlength="120"'),contact('sender_phone','Sender phone'),field('receiver','Receiver name *','','text','required maxlength="120"'),contact('receiver_phone','Receiver phone'),field('detail','Goods details *','','text','required maxlength="500"',true),bookingAmount('expense','Bilty kharcha (Rs)'),bookingAmount('freight','Bilty amount (Rs)'),bookingAmount('labour','Labour charges (Rs)'),bookingAmount('godown','Godown charges (Rs)'),bookingAmount('advance','Bilty amount received in advance (Rs)'),account,
+      '<div class="field wide booking-advance"><label class="booking-choice"><input id="booking-full-advance" type="checkbox"> Full bilty amount received in advance</label><output id="booking-freight-remaining" aria-live="polite"></output></div>'];
+  const id = dispatch ? 'booking-dispatch-form' : 'booking-add-form';
+  modal(dispatch?'Booking Delivery':'New booking',dispatch?'Choose a vehicle and the bilties it will carry.':'Record the goods, booking expense and any freight advance received.',
+    `<form id="${id}"><div class="form-grid booking-fields">${fields.join('')}</div>
+    ${dispatch ? '<section id="booking-dispatch-items" aria-live="polite"></section><section id="booking-review" aria-live="polite"></section>' : ''}
+    <p class="note-box warning" data-form-error hidden></p><div class="form-actions">
+    ${btn('Cancel','close-modal')}<button class="btn primary" type="submit">${dispatch?'Review settlement':'Save booking'}</button></div></form>`);
+  const form = document.getElementById(id);
+  form.bookingKey = crypto.randomUUID();
+  if(!dispatch){
+    const fullAdvance = $('#booking-full-advance',form);
+    const freight = form.elements.freight;
+    const advance = form.elements.advance;
+    const updateAdvance = () => {
+      if(fullAdvance.checked)advance.value=freight.value;
+      advance.readOnly=fullAdvance.checked;
+      advance.max=freight.value || '0';
+      const remaining=Math.round(Number(freight.value)*100)-Math.round(Number(advance.value)*100);
+      $('#booking-freight-remaining',form).textContent=remaining<0
+        ? 'Advance cannot exceed the bilty amount.'
+        : 'Bilty amount left to collect: '+cash(remaining);
+    };
+    fullAdvance.addEventListener('change',updateAdvance);
+    freight.addEventListener('input',updateAdvance);
+    advance.addEventListener('input',updateAdvance);
+    updateAdvance();
+  }
+  if(dispatch){
+    form.addEventListener('change', async event=>{
+      if(event.target.name==='cash_received')return;
+      delete form.bookingReview;
+      $('#booking-review',form).innerHTML='';
+      $('[type="submit"]',form).textContent='Review settlement';
+      if(['station_id','dated'].includes(event.target.name))await bookingLoadPending(form);
+    });
+    await bookingLoadPending(form);
+  }
+}
+async function bookingLoadPending(form) {
+  const target = $('#booking-dispatch-items',form);
+  const {station_id,dated}=Object.fromEntries(new FormData(form));
+  const revision = form.bookingLoad = (form.bookingLoad || 0) + 1;
+  if(!station_id||!dated){target.innerHTML='';return;}
+  target.textContent='Loading bilties…';
+  try {
+    const data=await api('booking_pending',null,{station_id,dated});
+    if(form.bookingLoad!==revision)return;
+    target.innerHTML=`<h3>Bilties awaiting dispatch</h3>${data.rows.length?'<div class="field"><label for="booking-pick-search">Find a bilty in this station</label><input id="booking-pick-search" type="search" placeholder="Bilty, sender, receiver or goods"></div>':''}${bookingGoodsList(data.rows,true)}`;
+    $('#booking-pick-search',form)?.addEventListener('input',event=>{
+      const term=event.target.value.trim().toLocaleLowerCase();
+      $$('.booking-record',target).forEach(row=>row.hidden=!row.textContent.toLocaleLowerCase().includes(term));
+    });
+  }catch(error){if(form.bookingLoad===revision)target.textContent=error.message;}
+}
+function bookingSettlement(t) {
+  const entries=[['Quantity',num(t.qty)],['Bilty amount',cash(t.freight)],['Bilty amount received in advance',cash(t.advance)],['Bilty amount left to collect',cash(t.freight_remaining)],['Total goods charges',cash(t.total)],['Bilty kharcha reimbursed',cash(t.expense)],['Commission (15%)',cash(t.commission)],['Labour charges',cash(t.labour)],['Godown charges',cash(t.godown)],['Driver settlement before advance',cash(t.driver_gross)],['Less bilty advance from driver settlement',cash(t.advance)], [t.driver_net<0?'Pay driver':t.driver_net>0?'Amount due from driver':'Driver settlement balance',cash(Math.abs(t.driver_net))]];
+  return `<div class="metrics booking-settlement">${entries.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
+}
+function bookingSettlementMetrics(values) {
+  return `<div class="metrics booking-settlement">${values.map(([label,amount])=>`<div class="metric"><span>${label}</span><strong>${cash(amount)}</strong></div>`).join('')}</div>`;
+}
+async function bookingDispatchDetail(id) {
+  const {header,rows,totals,receipts}=await api('booking_dispatch_detail',null,{id});
+  const receive=Number(header.outstanding)>0&&can('booking.create') ? `<button type="button" class="btn primary" data-action="booking-receive" data-id="${header.id}">Receive cash</button>` : '';
+  modal(`Booking Delivery · BD-${header.id}`,`${fmtdate(header.dated)} · ${esc(header.station)}`,
+    `<div class="note-box"><strong>${esc(header.truck)} · ${esc(header.driver)}</strong><br>${esc([header.driver_mobile,header.driver_cnic,header.challan,header.remarks].filter(Boolean).join(' · '))}</div>${bookingSettlement(totals)}
+    ${bookingSettlementMetrics([['Received from driver',header.collected],['Outstanding',header.outstanding]])}
+    <h3>Driver payments</h3><div class="booking-records">${receipts.map(r=>`<article class="booking-record"><div><strong>${fmtdate(r.dated)}</strong><small>${esc(r.reference||'')}</small></div><div>${esc(r.account||'—')}<small>${esc(r.recorded_by||'')}</small></div><div><strong>${cash(r.amount)}</strong><small>${esc(r.notes)}</small></div></article>`).join('') || '<p class="note">No driver payments recorded.</p>'}</div>
+    <h3>Bilties</h3>${bookingGoodsList(rows)}`,receive+' '+btn('Close','close-modal'));
+}
+async function bookingReceiveForm(id) {
+  const [{header},workspace]=await Promise.all([api('booking_dispatch_detail',null,{id}),api('booking_workspace',null,{})]);
+  if(!Number(header.outstanding)){toast('This driver balance is already settled.');return;}
+  modal(`Receive driver payment · BD-${header.id}`,`${esc(header.driver)} · ${esc(header.truck)}`,
+    bookingSettlementMetrics([['Amount due',header.amount],['Received',header.collected],['Outstanding',header.outstanding]])+
+    `<form id="booking-receive-form"><input type="hidden" name="id" value="${header.id}"><div class="form-grid">
+    ${field('amount','Amount received (Rs) *','','number',`required min="0.01" max="${header.outstanding/100}" step="0.01" inputmode="decimal"`)}
+    ${field('dated','Received date *',today(),'date',`required min="${esc(header.last_received||header.dated)}" max="${today()}"`)}
+    ${selectField('cash_account_id','Cash / bank account *',workspace.cash_accounts.map(a=>[a.id,a.name]),'1-101-001',true)}
+    ${field('notes','Notes','','text','maxlength="500"')}</div>
+    <p class="note-box warning" data-form-error hidden></p><div class="form-actions">${btn('Cancel','close-modal')}<button type="submit" class="btn primary">Save payment</button></div></form>`);
+  $('#booking-receive-form').bookingKey=crypto.randomUUID();
 }
 async function shipments() {
   let kind = state.view,
@@ -1283,8 +1439,8 @@ function openFinancialReport(key) {
   );
 }
 function profitLossPage(d) {
- const income=d.income, incomeAccounts=d.income_accounts||[], postedIncome=incomeAccounts.filter(r=>r.group_code!=='304').reduce((sum,r)=>sum+Number(r.posted),0), suzukiPosted=incomeAccounts.filter(r=>r.group_code==='304').reduce((sum,r)=>sum+Number(r.posted),0), gross=Object.values(income).reduce((a,b)=>a+Number(b),0)+postedIncome, groups=new Map();
- for(const row of d.expenses){const group=groups.get(row.group_code)||{name:row.group_name,rows:[],total:0};group.rows.push(row);group.total+=Number(row.amount);groups.set(row.group_code,group);}
+ const income=d.income, booking=d.booking_settlements||{}, bookingExpense=Number(d.expenses.find(row=>row.id==='5-BKG-001')?.amount||0), incomeAccounts=(d.income_accounts||[]).filter(row=>!['3-301-BKC','3-301-BKL','3-301-BKG'].includes(row.id)), postedIncome=incomeAccounts.filter(r=>r.group_code!=='304').reduce((sum,r)=>sum+Number(r.posted),0), suzukiPosted=incomeAccounts.filter(r=>r.group_code==='304').reduce((sum,r)=>sum+Number(r.posted),0), gross=Object.values(income).reduce((a,b)=>a+Number(b),0)+postedIncome+Number(booking.commission||0)+Number(booking.labour||0)+Number(booking.godown||0), groups=new Map();
+ for(const row of d.expenses){const group=groups.get(row.group_code)||{name:row.group_name,rows:[],total:0};if(row.id==='5-BKG-001')continue;group.rows.push(row);group.total+=Number(row.amount);groups.set(row.group_code,group);}
  const home=groups.get('503')?.total||0, suzukiExpense=groups.get('505')?.total||0, deliveryDiscount=Number(d.delivery_discount_current||0), wasooliDiscount=Number(d.wasooli_discount||0), serviceDiscountTotal=(d.service_discounts||[]).reduce((sum,row)=>sum+Number(row.amount||0),0), discountTotal=deliveryDiscount+wasooliDiscount+serviceDiscountTotal, operating=Number(groups.get('501')?.total||0)+Number(d.shah_g||0)+discountTotal;
  const godownWithdrawn=Number(d.expenses.find(row=>row.id==='5-PROFIT-GOD')?.amount||0),suzukiWithdrawn=Number(d.expenses.find(row=>row.id==='5-PROFIT-SUZ')?.amount||0);
  const line=(label,value)=>`<tr><td>${esc(label)}</td><td class="number">${cash(value)}</td></tr>`;
@@ -1292,7 +1448,7 @@ function profitLossPage(d) {
  const sections=[...groups].filter(([code,g])=>code!=='505'&&code!=='PROFIT'&&!g.rows.every(row=>String(row.id).startsWith('4-'))).map(([,g])=>expenseSection(g)).join('');
  const visibleIncome=incomeAccounts.filter(r=>Number(r.posted)!==0||Number(r.original)!==0);
  const serviceDiscounts=Object.fromEntries((d.service_discounts||[]).map(r=>[r.category,Number(r.amount)]));
- return head('Profit and Loss','Review income and expenses for a day, month or date range.')+`<section class="panel profit-period"><div class="profit-period-bar"><div class="profit-period-heading"><strong>Report period</strong><small>${fmtdate(d.from)} – ${fmtdate(d.to)}</small></div><div class="profit-period-controls"><button type="button" class="btn ${state.profitDateMode!=='range'?'primary':''}" data-action="profit-day">Single day</button><button type="button" class="btn ${state.profitDateMode==='range'?'primary':''}" data-action="profit-range">Date range</button><button type="button" class="btn profit-today" data-action="profit-today">${icon('calendar')}Today</button><label class="profit-month-picker"><span class="sr-only">Month</span><input class="filter" type="month" id="profit-select-month" aria-label="Select month" value="${d.from.slice(0,7)===d.to.slice(0,7)?esc(d.from.slice(0,7)):''}"></label><div class="profit-date-range">${state.profitDateMode==='range'?`<label><span>From</span><input class="filter" type="date" id="filter-from" aria-label="From date" value="${esc(d.from)}"></label><span class="profit-range-dash" aria-hidden="true">–</span><label><span>To</span><input class="filter" type="date" id="filter-to" aria-label="To date" value="${esc(d.to)}"></label>`:`<label><span>Day</span><input class="filter" type="date" id="profit-day-date" aria-label="Profit and loss date" value="${esc(d.from)}"></label>`}</div></div></div></section>${Number(d.historical_income_count||0)||Number(d.historical_shipment_count||0)?`<div class="note-box warning profit-reconciliation-warning"><strong>Historical reconciliation required</strong><br>This period contains original ledger income or imported shipments. Original income is listed separately and excluded from the profit total until it is reconciled with the imported records.</div>`:''}<div class="metrics"><div class="metric"><span>Gross profit</span><strong>${cash(gross)}</strong></div><div class="metric"><span>Operating expenses</span><strong>${cash(operating)}</strong><small>Office ${cash(groups.get('501')?.total||0)} · SHAH G ${cash(d.shah_g||0)} · Discounts ${cash(discountTotal)}</small></div><div class="metric"><span>Net profit before home expenses</span><strong>${cash(gross-operating-godownWithdrawn)}</strong></div><div class="metric"><span>After home expenses</span><strong>${cash(gross-operating-godownWithdrawn-home)}</strong></div></div><section class="panel"><div class="panel-head"><h2>Incoming goods</h2></div><table><tbody>${line('Truck delivery amount',income.truck)}${line('Godown charges',income.godown)}${line('Incoming subtotal',Number(income.truck)+Number(income.godown)+Number(income.labour_bonus_addback))}</tbody></table></section><section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Booking goods</h2></div><table><tbody>${line('Commission',income.booking_commission)}${line('Bilty amount',income.booking_bilty)}</tbody></table></section>${visibleIncome.length?`<details class="panel profit-account-group" style="margin-top:18px"><summary class="panel-head"><h2>Income accounts</h2><strong>${cash(postedIncome)}</strong></summary><p class="note" style="padding:0 20px">New app income is included in profit, except Suzuki, which is shown separately. Original ledger income is shown for reconciliation and excluded to avoid counting historical shipments twice.</p><div class="table-scroll"><table><thead><tr><th>Account</th><th class="number">New app</th><th class="number">Original ledger · not included</th></tr></thead><tbody>${visibleIncome.map(r=>`<tr><td>${esc(r.name)}<small>${esc(r.id)} · ${esc(r.group_name)}</small></td><td class="number">${cash(r.posted)}</td><td class="number">${cash(r.original)}</td></tr>`).join('')}</tbody></table></div></details>`:''}${sections}<section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Delivery and Wasooli discounts</h2></div><p class="note" style="padding:0 20px">Delivery and Wasooli discounts are included in operating expenses.</p><table><tbody>${line('Delivery discounts excluding Wasooli',d.delivery_discount_current)}${line('Wasooli bilty discounts',d.wasooli_discount)}${line('Wasooli loading discounts',serviceDiscounts.loading||0)}${line('Wasooli Suzuki discounts',serviceDiscounts.suzuki||0)}</tbody></table></section><section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Godown profit withdrawn</h2></div><table><tbody>${line('Profit withdrawn',godownWithdrawn)}</tbody></table></section><section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Suzuki statement</h2></div><table><tbody>${line('Suzuki cash received · business share (50%)',Math.floor(Number(d.suzuki_received||0)/2))}${line('Posted Suzuki income',suzukiPosted)}${line('Suzuki expenses',suzukiExpense)}${line('Profit withdrawn',suzukiWithdrawn)}${line('Suzuki income less expenses and withdrawals',Math.floor(Number(d.suzuki_received||0)/2)+suzukiPosted-suzukiExpense-suzukiWithdrawn)}</tbody></table></section>${groups.get('505')?expenseSection(groups.get('505')):''}<p class="note">Truck delivery amount is the total entered on incoming shipments for the selected dates. Operating expenses include Expense Office, SHAH G (Rs 1 per incoming item) and delivery and Wasooli discounts. Labour clearance payments are tracked separately from Expense Office. Godown profit withdrawals reduce net profit; Suzuki withdrawals reduce the Suzuki statement. Godown is shown separately. Expenses are posted account activity; Suzuki is shown separately and is not included in the main profit. Only income and expense accounts with a nonzero amount in the selected period are shown. Delivery discounts use the latest saved value on the delivery date. Original ledger income is excluded from the total pending reconciliation with shipments.</p>`;
+ return head('Profit and Loss','Review income and expenses for a day, month or date range.')+`<section class="panel profit-period"><div class="profit-period-bar"><div class="profit-period-heading"><strong>Report period</strong><small>${fmtdate(d.from)} – ${fmtdate(d.to)}</small></div><div class="profit-period-controls"><button type="button" class="btn ${state.profitDateMode!=='range'?'primary':''}" data-action="profit-day">Single day</button><button type="button" class="btn ${state.profitDateMode==='range'?'primary':''}" data-action="profit-range">Date range</button><button type="button" class="btn profit-today" data-action="profit-today">${icon('calendar')}Today</button><label class="profit-month-picker"><span class="sr-only">Month</span><input class="filter" type="month" id="profit-select-month" aria-label="Select month" value="${d.from.slice(0,7)===d.to.slice(0,7)?esc(d.from.slice(0,7)):''}"></label><div class="profit-date-range">${state.profitDateMode==='range'?`<label><span>From</span><input class="filter" type="date" id="filter-from" aria-label="From date" value="${esc(d.from)}"></label><span class="profit-range-dash" aria-hidden="true">–</span><label><span>To</span><input class="filter" type="date" id="filter-to" aria-label="To date" value="${esc(d.to)}"></label>`:`<label><span>Day</span><input class="filter" type="date" id="profit-day-date" aria-label="Profit and loss date" value="${esc(d.from)}"></label>`}</div></div></div></section>${Number(d.historical_income_count||0)||Number(d.historical_shipment_count||0)?`<div class="note-box warning profit-reconciliation-warning"><strong>Historical reconciliation required</strong><br>This period contains original ledger income or imported shipments. Original income is listed separately and excluded from the profit total until it is reconciled with the imported records.</div>`:''}<div class="metrics"><div class="metric"><span>Gross profit</span><strong>${cash(gross)}</strong></div><div class="metric"><span>Operating expenses</span><strong>${cash(operating)}</strong><small>Office ${cash(groups.get('501')?.total||0)} · SHAH G ${cash(d.shah_g||0)} · Discounts ${cash(discountTotal)}</small></div><div class="metric"><span>Net profit before home expenses</span><strong>${cash(gross-operating-bookingExpense-godownWithdrawn)}</strong></div><div class="metric"><span>After home expenses</span><strong>${cash(gross-operating-bookingExpense-godownWithdrawn-home)}</strong></div></div><section class="panel"><div class="panel-head"><h2>Incoming goods</h2></div><table><tbody>${line('Truck delivery amount',income.truck)}${line('Godown charges',income.godown)}${line('Incoming subtotal',Number(income.truck)+Number(income.godown)+Number(income.labour_bonus_addback))}</tbody></table></section><section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Booking goods</h2></div><table><tbody>${line('Commission',income.booking_commission)}${line('Bilty amount',income.booking_bilty)}${line('Driver settlement commission',booking.commission||0)}${line('Booking labour income',booking.labour||0)}${line('Booking godown income',booking.godown||0)}${line('Bilty kharcha net of reimbursements',bookingExpense)}</tbody></table></section>${visibleIncome.length?`<details class="panel profit-account-group" style="margin-top:18px"><summary class="panel-head"><h2>Income accounts</h2><strong>${cash(postedIncome)}</strong></summary><p class="note" style="padding:0 20px">New app income is included in profit, except Suzuki, which is shown separately. Original ledger income is shown for reconciliation and excluded to avoid counting historical shipments twice.</p><div class="table-scroll"><table><thead><tr><th>Account</th><th class="number">New app</th><th class="number">Original ledger · not included</th></tr></thead><tbody>${visibleIncome.map(r=>`<tr><td>${esc(r.name)}<small>${esc(r.id)} · ${esc(r.group_name)}</small></td><td class="number">${cash(r.posted)}</td><td class="number">${cash(r.original)}</td></tr>`).join('')}</tbody></table></div></details>`:''}${sections}<section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Delivery and Wasooli discounts</h2></div><p class="note" style="padding:0 20px">Delivery and Wasooli discounts are included in operating expenses.</p><table><tbody>${line('Delivery discounts excluding Wasooli',d.delivery_discount_current)}${line('Wasooli bilty discounts',d.wasooli_discount)}${line('Wasooli loading discounts',serviceDiscounts.loading||0)}${line('Wasooli Suzuki discounts',serviceDiscounts.suzuki||0)}</tbody></table></section><section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Godown profit withdrawn</h2></div><table><tbody>${line('Profit withdrawn',godownWithdrawn)}</tbody></table></section><section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Suzuki statement</h2></div><table><tbody>${line('Suzuki cash received · business share (50%)',Math.floor(Number(d.suzuki_received||0)/2))}${line('Posted Suzuki income',suzukiPosted)}${line('Suzuki expenses',suzukiExpense)}${line('Profit withdrawn',suzukiWithdrawn)}${line('Suzuki income less expenses and withdrawals',Math.floor(Number(d.suzuki_received||0)/2)+suzukiPosted-suzukiExpense-suzukiWithdrawn)}</tbody></table></section>${groups.get('505')?expenseSection(groups.get('505')):''}<p class="note">Truck delivery amount is the total entered on incoming shipments for the selected dates. Operating expenses include Expense Office, SHAH G (Rs 1 per incoming item) and delivery and Wasooli discounts. Labour clearance payments are tracked separately from Expense Office. Godown profit withdrawals reduce net profit; Suzuki withdrawals reduce the Suzuki statement. Godown is shown separately. Expenses are posted account activity; Suzuki is shown separately and is not included in the main profit. Only income and expense accounts with a nonzero amount in the selected period are shown. Delivery discounts use the latest saved value on the delivery date. Original ledger income is excluded from the total pending reconciliation with shipments.</p>`;
 }
 async function financialDetail() {
   const key = state.financialReport,
@@ -3115,6 +3271,7 @@ async function openDashboard(key) {
   }
   if (key === "booking" || key === "incoming") {
     await navigate(key);
+    if(key === "booking") return bookingForm(false);
     newShipment(key);
     return;
   }
@@ -3332,8 +3489,34 @@ async function action(name, el) {
     case "new-incoming":
       newShipment("incoming");
       break;
+    case "booking-tab":
+      bookingTab = el.dataset.id;
+      {
+        const view = {dispatches:'booking-delivery',ledger:'booking-ledger'}[bookingTab] || 'booking';
+        if(state.view!==view){await navigate(view);break;}
+      }
+      state.page = 0;
+      await render();
+      break;
+    case "booking-station":
+      bookingStation = String(el.dataset.id);
+      state.page = 0;
+      await render();
+      break;
+    case "booking-add":
+      await bookingForm(false);
+      break;
+    case "booking-dispatch-add":
+      await bookingForm(true);
+      break;
+    case "booking-receive":
+      await bookingReceiveForm(el.dataset.id);
+      break;
+    case "booking-dispatch-detail":
+      await bookingDispatchDetail(el.dataset.id);
+      break;
     case "new-booking":
-      newShipment("booking");
+      await bookingForm(false);
       break;
     case "cancel-shipment":
       if (confirm(APG.t("Discard this unsaved shipment?"))) {
@@ -3710,6 +3893,47 @@ async function submitForm(form, submitter) {
     throw Error("Wait for your photo preview to finish loading.");
   let data = Object.fromEntries(new FormData(form));
   switch (form.getAttribute("id")) {
+    case "booking-filter":
+      bookingStation = data.station_id;
+      bookingSearch = data.search ?? bookingSearch;
+      bookingDriverSearch = data.driver_search ?? bookingDriverSearch;
+      bookingDriverStatus = data.driver_status ?? bookingDriverStatus;
+      state.page = 0;
+      await render();
+      break;
+    case "booking-add-form":
+      await api('booking_goods_save',{...data,request_key:form.bookingKey});
+      bookingTab='goods';bookingStation='';bookingSearch='';state.page=0;
+      closeModal();await navigate('booking');toast('Booking saved.');
+      break;
+    case "booking-receive-form":
+      await api('booking_driver_receive',{...data,request_key:form.bookingKey});
+      closeModal();await render();toast('Driver payment saved to Cash Book.');
+      break;
+    case "booking-dispatch-form": {
+      const items=new FormData(form).getAll('items');
+      const payload={...data,items};
+      if(form.bookingReview){
+        await api('booking_dispatch_save',{...payload,review_version:form.bookingReview,request_key:form.bookingKey});
+        bookingTab='dispatches';bookingStation='';state.page=0;
+        closeModal();await navigate('booking-delivery');toast('Booking delivery settled.');
+      }else{
+        const review=await api('booking_review',payload);
+        if(JSON.stringify(new FormData(form).getAll('items'))!==JSON.stringify(items)||form.elements.station_id.value!==data.station_id||form.elements.dated.value!==data.dated)return;
+        form.bookingReview=review.version;
+        const due=Math.max(0,Number(review.totals.driver_net));
+        const payment=due>0 ? `<div class="form-grid">${field('cash_received','Cash received from driver (Rs) *','','number',`required min="0" max="${due/100}" step="0.01" inputmode="decimal" placeholder="Enter 0 if unpaid"`)}<div class="field"><label for="booking-receivable-preview">Driver balance after this payment</label><output id="booking-receivable-preview">${cash(due)}</output></div></div>` : '';
+        $('#booking-review',form).innerHTML='<h3>Review driver settlement</h3>'+bookingSettlement(review.totals)+payment;
+        form.elements.cash_received?.addEventListener('input',event=>{
+          const received=Math.round(Number(event.target.value)*100);
+          $('#booking-receivable-preview',form).textContent=cash(Math.max(0,due-received));
+        });
+        form.elements.cash_received?.focus({preventScroll:true});
+        $('[type="submit"]',form).textContent='Confirm and settle';
+        $('#booking-review',form).scrollIntoView({block:'nearest'});
+      }
+      break;
+    }
     case "cash-book-add-form": {
       await api('save_cashbook_deposit',{...data,request_key:form.cashRequestKey});
       modalSnapshot=null;closeModal();await render();toast('Cash added to cashbook.');break;

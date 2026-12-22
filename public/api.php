@@ -10,6 +10,7 @@ require __DIR__.'/../wasooli.php';
 require __DIR__.'/../customer_ledger.php';
 require __DIR__.'/../temporary_customers.php';
 require __DIR__.'/../areas.php';
+require __DIR__.'/../booking.php';
 header('X-Content-Type-Options: nosniff');
 ini_set('session.use_strict_mode','1');session_name('APGSESSION');session_set_cookie_params(['httponly'=>true,'samesite'=>'Strict','secure'=>!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off','path'=>'/']);session_start();
 $_SESSION['csrf']??=bin2hex(random_bytes(24));
@@ -23,7 +24,7 @@ try {
   if((int)($_SERVER['CONTENT_LENGTH']??0)>200000)fail('Request too large.',413);
   $p=json_decode(file_get_contents('php://input'),true,64,JSON_THROW_ON_ERROR);if(!is_array($p))fail('Invalid request.');
  }elseif($method!=='GET')fail('Method not allowed.',405);
- migrate_access();migrate_areas();migrate_temporary_customers();migrate_incoming_approvals();migrate_incoming_bonuses();migrate_delivery_edits();migrate_delivery_approvals();migrate_delivery_cash();migrate_goods_catalog();migrate_goods_names();migrate_service_advances();migrate_service_refunds();migrate_delivery_unified();migrate_service_advance_account();migrate_easypaisa_account();migrate_delivery_customer_collections();migrate_delivery_last_receipts();migrate_operator_cash();migrate_labour_advances();migrate_delivery_expenses();migrate_wasooli();migrate_customer_advances();
+ migrate_access();migrate_areas();migrate_temporary_customers();migrate_incoming_approvals();migrate_incoming_bonuses();migrate_delivery_edits();migrate_delivery_approvals();migrate_delivery_cash();migrate_goods_catalog();migrate_goods_names();migrate_service_advances();migrate_service_refunds();migrate_delivery_unified();migrate_service_advance_account();migrate_easypaisa_account();migrate_delivery_customer_collections();migrate_delivery_last_receipts();migrate_operator_cash();migrate_labour_advances();migrate_delivery_expenses();migrate_wasooli();migrate_customer_advances();migrate_bookings();
  $current=current_user();
  $hasUser=(bool)one('SELECT id FROM users LIMIT 1');
  if($action==='session'&&$method==='GET')response(['setup'=>!$hasUser,'user'=>$current['username']??null,'profile'=>$current?public_user($current):null,'permissions'=>$current?effective_permissions($current):[],'csrf'=>$_SESSION['csrf'],'backup_date'=>one("SELECT value FROM meta WHERE key='backup_date'")['value']??'2026-10-31','history_start'=>one("SELECT value FROM meta WHERE key='history_start'")['value']??'2017-10-28']);
@@ -46,6 +47,7 @@ try {
  if($method==='GET')session_write_close();
  access_routes($action,$method,$p??[],$current);
  authorize_action($action,$method,$p??[],$current);
+ booking_routes($action,$method,$p??[],$current);
  $expenseCategories=function(){
   $saved=json_decode(one("SELECT value FROM meta WHERE key='expense_category_settings'")['value']??'{}',true)?:[];
   foreach(query("SELECT group_code,MIN(group_name) name FROM accounts WHERE id LIKE '5-%' GROUP BY group_code ORDER BY group_code") as $group){$code=(string)$group['group_code'];if(!isset($saved[$code]))$saved[$code]=['name'=>$group['name'],'visible'=>true];}
@@ -351,7 +353,13 @@ try {
    $deliveryDiscount=(int)(one("SELECT COALESCE(SUM(di.discount-COALESCE(w.amount,0)),0) amount FROM delivery_items di JOIN deliveries d ON d.id=di.delivery_id LEFT JOIN (SELECT delivery_item_id,SUM(amount) amount FROM wasooli_discounts GROUP BY delivery_item_id) w ON w.delivery_item_id=di.id WHERE d.dated>=? AND d.dated<=? AND d.reference NOT LIKE 'OPENING-%'",[$from,$to])['amount']??0);
    $wasooliDiscount=(int)(one('SELECT COALESCE(SUM(w.amount),0) amount FROM wasooli_discounts w JOIN wasooli_collections c ON c.id=w.collection_id WHERE c.dated>=? AND c.dated<=?',[$from,$to])['amount']??0);
    $serviceDiscounts=query('SELECT w.category,COALESCE(SUM(w.amount),0) amount FROM wasooli_service_discounts w JOIN wasooli_collections c ON c.id=w.collection_id WHERE c.dated>=? AND c.dated<=? GROUP BY w.category',[$from,$to]);
-   response(['report'=>'profit','from'=>$from,'to'=>$to,'income'=>$income,'shah_g'=>$shahG,'expenses'=>$expenses,'income_accounts'=>$incomeAccounts,'loading_received'=>$loading,'suzuki_received'=>$suzuki,'delivery_discount_current'=>$deliveryDiscount,'wasooli_discount'=>$wasooliDiscount,'service_discounts'=>$serviceDiscounts,'historical_income_count'=>$historicalIncomeCount,'historical_shipment_count'=>$historicalShipmentCount]);
+   $bookingSettlements=one("SELECT
+    COALESCE(SUM(CASE WHEN l.account_id='3-301-BKC' THEN l.credit-l.debit ELSE 0 END),0) commission,
+    COALESCE(SUM(CASE WHEN l.account_id='3-301-BKL' THEN l.credit-l.debit ELSE 0 END),0) labour,
+    COALESCE(SUM(CASE WHEN l.account_id='3-301-BKG' THEN l.credit-l.debit ELSE 0 END),0) godown
+    FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id
+    WHERE v.dated BETWEEN ? AND ? AND l.account_id IN ('3-301-BKC','3-301-BKL','3-301-BKG')",[$from,$to]);
+   response(['booking_settlements'=>$bookingSettlements,'report'=>'profit','from'=>$from,'to'=>$to,'income'=>$income,'shah_g'=>$shahG,'expenses'=>$expenses,'income_accounts'=>$incomeAccounts,'loading_received'=>$loading,'suzuki_received'=>$suzuki,'delivery_discount_current'=>$deliveryDiscount,'wasooli_discount'=>$wasooliDiscount,'service_discounts'=>$serviceDiscounts,'historical_income_count'=>$historicalIncomeCount,'historical_shipment_count'=>$historicalShipmentCount]);
   }
   $until=(new DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d');
   $entries="SELECT account_id,dated,kind,reference,memo,debit,credit,source_rowid row_id,'Original' source FROM historical_ledger UNION ALL SELECT l.account_id,v.dated,v.kind,v.reference,v.memo,l.debit,l.credit,l.id row_id,'New app' source FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id";

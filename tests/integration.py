@@ -85,7 +85,7 @@ def check(base_url, database, password):
 
 def main(checker=check):
     root=pathlib.Path(__file__).resolve().parents[1]
-    source=root/'storage/app.sqlite'
+    source=pathlib.Path(os.environ.get('APG_TEST_SOURCE',root/'storage/app.sqlite'))
     if not source.is_file():
         raise SystemExit('Restore your private storage/app.sqlite before running integration checks.')
     with tempfile.TemporaryDirectory(prefix='apg-integration-') as directory:

@@ -1,0 +1,135 @@
+"""Exercise booking, advance, dispatch and Cash Book through the HTTP API."""
+import datetime
+import http.cookiejar
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import sqlite3
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from zoneinfo import ZoneInfo
+
+from integration import main
+
+
+def check(base, database, password):
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    token = ''
+
+    def call(action, data=None, expected=200, **params):
+        url = base + urllib.parse.urlencode({'action': action, **params})
+        request = urllib.request.Request(url, data=None if data is None else json.dumps(data).encode(),
+                                         headers={'Content-Type': 'application/json', 'X-CSRF-Token': token})
+        try:
+            with opener.open(request) as result:
+                assert result.status == expected, action
+                return json.load(result)
+        except urllib.error.HTTPError as error:
+            body = json.load(error)
+            assert error.code == expected, (action, error.code, body)
+            return body
+
+    token = call('session')['csrf']
+    call('login', {'username': 'integration-review', 'password': password})
+    workspace = call('booking_workspace')
+    active = [s['id'] for s in workspace['stations'] if s['status'] == 'A']
+    station = active[0]
+    dated = datetime.datetime.now(ZoneInfo('Asia/Karachi')).date().isoformat()
+    cash = workspace['cash_accounts'][0]['id']
+
+    def balance():
+        return call('ledger', account_id=cash, to=dated)['closing']
+
+    original = balance()
+    payload = {'dated': dated, 'station_id': station, 'bilty': 'BK-HTTP-1', 'sender': 'Test sender',
+               'receiver': 'Test receiver', 'qty': 5, 'detail': 'Boxes', 'expense': '100',
+               'freight': '1000', 'labour': '40', 'godown': '60', 'advance': '25',
+               'cash_account_id': cash, 'request_key': str(uuid.uuid4())}
+    booking = call('booking_goods_save', payload)
+    assert call('booking_goods_save', payload)['replayed']
+    assert balance() == original - 7500
+    workspace = call('booking_workspace', search=payload['bilty'], station_id=station)
+    assert [row['id'] for row in workspace['rows']] == [booking['id']]
+    assert next(row for row in workspace['station_totals'] if row['id'] == station)['qty'] == 5
+    dispatch = {'dated': dated, 'station_id': station, 'truck': 'TEST-1', 'driver': 'Test driver',
+                'items': [booking['id']], 'cash_account_id': cash, 'request_key': str(uuid.uuid4())}
+    if len(active) > 1:
+        call('booking_review', {**dispatch, 'station_id': active[1]}, expected=409)
+    review = call('booking_review', dispatch)
+    assert review['totals']['freight_remaining'] == 97500
+    assert review['totals']['commission'] == 15000
+    assert review['totals']['driver_net'] == 32500
+    dispatch['review_version'] = review['version']
+    dispatch['cash_received'] = '125'
+    saved = call('booking_dispatch_save', dispatch)
+    assert call('booking_dispatch_save', dispatch)['replayed']
+    call('booking_dispatch_save', {**dispatch, 'request_key': str(uuid.uuid4())}, expected=409)
+    assert balance() == original + 5000
+    assert not call('booking_pending', station_id=station, dated=dated)['rows']
+    details = call('booking_dispatch_detail', id=saved['id'])
+    assert details['rows'][0]['id'] == booking['id']
+    assert details['totals'] == review['totals']
+    assert details['header']['outstanding'] == 20000
+    ledger = call('booking_ledger', search='Test driver', status='outstanding')
+    assert ledger['summary']['outstanding'] == 20000
+    receipt = {'id': saved['id'], 'dated': dated, 'cash_account_id': cash,
+               'amount': '200.01', 'request_key': str(uuid.uuid4())}
+    call('booking_driver_receive', receipt, expected=409)
+    receipt['amount'] = '200'
+    assert call('booking_driver_receive', receipt)['outstanding'] == 0
+    assert call('booking_driver_receive', receipt)['replayed']
+    assert balance() == original + 25000
+    assert not call('booking_ledger', search='Test driver', status='outstanding')['rows']
+    details = call('booking_dispatch_detail', id=saved['id'])
+    assert [r['amount'] for r in details['receipts']] == [20000, 12500]
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT SUM(debit-credit) FROM voucher_lines WHERE account_id='1-BKG-001'").fetchone()[0] == 0
+
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT SUM(debit-credit) FROM voucher_lines WHERE account_id='2-204-BKG'").fetchone()[0] == 0
+    operator_password = 'Test-booking-password-0987'
+    operator = call('save_user', {'username': 'booking-munshi', 'full_name': 'Booking Munshi',
+                                  'role': 'operations', 'permissions': ['booking.view', 'booking.create'],
+                                  'active': 1, 'password': operator_password}, expected=201)['id']
+    admin_opener, admin_token = opener, token
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    token = call('session')['csrf']
+    call('login', {'username': 'booking-munshi', 'password': operator_password})
+    prepaid = call('booking_goods_save', {**payload, 'bilty': 'BK-HTTP-2', 'advance': '800',
+                                          'request_key': str(uuid.uuid4())})
+    with sqlite3.connect(database) as db:
+        expense_entry = db.execute(
+            "SELECT e.id FROM operator_cash_entries e JOIN booking_goods b ON b.expense_voucher_id=e.voucher_id "
+            "WHERE b.id=? AND e.operator_id=? AND e.kind='expense' AND e.amount=10000",
+            (prepaid['id'], operator)).fetchone()[0]
+    dispatch.update(items=[prepaid['id']], cash_received='0', request_key=str(uuid.uuid4()))
+    review = call('booking_review', dispatch)
+    assert review['totals']['driver_net'] == -45000
+    call('booking_dispatch_save', {**dispatch, 'review_version': review['version']})
+    opener, token = admin_opener, admin_token
+    assert balance() == original + 50000
+    assert not call('daily_expense_entry', id=expense_entry)['entry']['can_edit']
+    call('edit_daily_expense', {'id': expense_entry, 'request_key': str(uuid.uuid4())}, expected=409)
+    unpaid = call('booking_goods_save', {**payload, 'bilty': 'BK-HTTP-3', 'expense': '0', 'advance': '0',
+                                         'request_key': str(uuid.uuid4())})
+    dispatch.update(items=[unpaid['id']], cash_received='0', request_key=str(uuid.uuid4()))
+    review = call('booking_review', dispatch)
+    funded_balance = balance()
+    saved_unpaid = call('booking_dispatch_save', {**dispatch, 'review_version': review['version']})
+    assert saved_unpaid['outstanding'] == 25000
+    assert balance() == funded_balance
+    print('PASS: booking expense, advance, station filtering, commission, Cash Book, partial and unpaid dispatches, later receipts, and replay')
+
+
+def browser_check(base, database, password):
+    subprocess.run(['node', str(pathlib.Path(__file__).with_name('booking_workflow_browser.mjs'))],
+                   env=dict(os.environ, APG_TEST_URL=base.split('/api.php?')[0], APG_TEST_PASSWORD=password),
+                   check=True)
+
+
+if __name__ == '__main__':
+    main(browser_check if '--browser' in sys.argv else check)

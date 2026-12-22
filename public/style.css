@@ -5489,3 +5489,26 @@ html[dir="rtl"] .wasooli-customer.wasooli-selected { box-shadow:inset -4px 0 #08
 .expense-settings-account small{color:#8aa097;margin-top:3px}
 @media(max-width:600px){.expense-settings-list{padding:12px}.expense-settings-group-head{align-items:flex-start;flex-direction:column}.expense-settings-group-head .btn{align-self:flex-start}.expense-settings-account{gap:8px}.expense-settings-account>div{min-width:0;overflow-wrap:anywhere}}
 .account-overview-filters{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px;margin-bottom:24px;flex-wrap:wrap}.account-overview-filters small{display:block;color:#718b80;margin-top:5px}.account-overview-filters label{display:flex;align-items:center;gap:8px;color:#526f66}.account-overview-title{margin:28px 0 14px;font-size:1.2rem}.account-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px}.account-overview-card{position:relative;text-align:start;background:white;border:1px solid #dce9e2;border-radius:14px;padding:20px;color:#25483f;cursor:pointer;min-width:0}.account-overview-card:hover,.account-overview-card:focus-visible{border-color:#008777;background:#f4faf7}.account-overview-card>span:first-child,.account-overview-card strong,.account-overview-card small{display:block}.account-overview-card strong{font-size:1.5rem;color:#007e6e;margin:10px 0}.account-overview-card small{color:#789087}.account-overview-arrow{position:absolute;inset-inline-end:16px;top:18px;color:#769488}.account-overview-arrow svg{width:18px;height:18px}@media(max-width:600px){.account-overview-filters .buttons{width:100%}.account-overview-filters label{flex:1;min-width:0}.account-overview-filters input{width:100%;min-width:0}}
+
+.booking-tabs, .booking-list { margin-block: 18px; }
+.booking-stations, .booking-filter { display: flex; flex-wrap: wrap; gap: 12px; padding: 16px; }
+.booking-filter { align-items: end; }
+.booking-filter .field { flex: 1 1 210px; }
+.booking-station { display: grid; min-inline-size: 140px; text-align: start; justify-items: start; gap: 4px; }
+.booking-record { display: grid; grid-template-columns: minmax(105px, 1fr) minmax(150px, 1.4fr) minmax(150px, 1.4fr) auto; align-items: center; gap: 12px; padding: 16px; border-block-start: 1px solid #dce8e3; overflow-wrap: anywhere; }
+.booking-record[hidden] { display: none; }
+.booking-record:nth-child(even) { background: #f5f9f7; }
+.booking-record small { display: block; margin-block-start: 3px; }
+.booking-choice { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.booking-choice input { inline-size: 18px; block-size: 18px; accent-color: #087f75; flex: none; }
+#booking-dispatch-items, #booking-review:not(:empty) { margin-block: 20px; }
+.booking-settlement { margin-block: 14px; }
+@media (max-width: 780px) {
+  .booking-record { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .booking-record { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .booking-filter > button { inline-size: 100%; }
+}
+.booking-advance { gap: 8px; }
+.booking-advance output { color: #49685e; font-weight: 600; }

@@ -3,6 +3,7 @@
  let target = null, panel = null, search = null, list = null, active = -1;
  function close(restore = false) {
   const previous = target;
+  if(previous)delete previous.dataset.dropdownOpen;
   panel?.remove(); panel = search = list = target = null; active = -1;
   if (restore && previous?.isConnected) previous.focus();
  }
@@ -27,6 +28,7 @@
    control.selectedIndex = option.index;
    close(true);
    if (changed) { control.dispatchEvent(new Event('input', {bubbles:true})); control.dispatchEvent(new Event('change', {bubbles:true})); }
+   if(control.matches('#shipment-form [name=station_id]')&&control.value)control.form.elements.truck?.focus();
   } else {
    control.value = option.value; close(true);
    control.dispatchEvent(new Event('input', {bubbles:true})); control.dispatchEvent(new Event('change', {bubbles:true}));
@@ -46,15 +48,21 @@
   position();
  }
  function open(control) {
-  close(); target = control;
+  close(); target = control; control.dataset.dropdownOpen = "true";
   panel = document.createElement('div'); panel.className = 'themed-dropdown';
   const host = control.closest('dialog[open]') || document.body; host.append(panel);
   if (control.tagName === 'SELECT' && control.options.length > 7) {
    search = document.createElement('input'); search.type = 'search'; search.className = 'themed-dropdown-search'; search.placeholder = 'Search options…'; search.setAttribute('aria-label', 'Search options'); panel.append(search); search.addEventListener('input', draw);
   }
   list = document.createElement('div'); list.className = 'themed-dropdown-list'; panel.append(list); draw();
-  if (search) search.focus();
+  if(control.matches("#shipment-form [name=station_id]")){
+   const first=list.querySelector("button:not(:disabled):not([aria-current=true])");
+   if(first){active=Array.from(list.querySelectorAll("button:not(:disabled)")).indexOf(first);first.focus();}
+  }else if (search) search.focus();
  }
+ document.addEventListener('apg-open-dropdown', event => {
+  if(event.target.matches('select:not(:disabled)'))open(event.target);
+ });
  document.addEventListener('pointerdown', event => {
   const select = event.target.closest('select');
   if (select && !select.disabled && !select.multiple && select.size <= 1) { event.preventDefault(); if (target === select) close(true); else open(select); return; }

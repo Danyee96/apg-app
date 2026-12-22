@@ -4215,7 +4215,7 @@ document.addEventListener('keydown',event=>{
   event.preventDefault();event.stopImmediatePropagation();
   if(event.repeat)return;
   if(event.key==='Enter'&&field.matches('#bilty-form [name="detail"]')){
-    $('#bilty-form [value="another"]').focus();
+    $('#bilty-form [name="bilty_amount"]').focus();
     return;
   }
   incomingFocusNext(field,event.key==='Tab'&&event.shiftKey);

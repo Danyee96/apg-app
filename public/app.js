@@ -4697,13 +4697,22 @@ document.addEventListener("keydown", (e) => {
     if(!e.repeat&&!$("#modal").open&&!$("#print-preview").open&&!biltyDraft)openBilty();
     return;
   }
-  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&shortcut==="n"&&state.view==="incoming"){
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&shortcut==="n"){
     e.preventDefault();
-    if(e.repeat||currentForm||$("#modal").open||$("#print-preview").open||!can("incoming.create"))return;
-    newShipment("incoming");
+    if(e.repeat||$("#modal").open||$("#print-preview").open)return;
+    toggleMenu(true);
+    $("#navigation nav .nav-link")?.focus();
     return;
   }
-  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&["h","i","d","e","b","c"].includes(shortcut)){
+  if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&["ArrowUp","ArrowDown"].includes(e.key)&&e.target.matches("#navigation nav .nav-link")){
+    e.preventDefault();
+    const links=$$("#navigation nav .nav-link").filter(link=>!link.disabled&&link.getClientRects().length);
+    const index=links.indexOf(e.target);
+    const next=Math.max(0,Math.min(links.length-1,index+(e.key==="ArrowDown"?1:-1)));
+    links[next]?.focus();
+    return;
+  }
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&["h","i","d","e","b","c","w","r"].includes(shortcut)){
     e.preventDefault();
     if(e.repeat)return;
     if(shortcut==="c"){
@@ -4713,7 +4722,7 @@ document.addEventListener("keydown", (e) => {
       openFinancialReport("cashbook");
       return;
     }
-    const views={h:"navigation",i:"incoming",d:"deliveries",e:"daily-expense",b:"booking"};
+    const views={h:"navigation",i:"incoming",d:"deliveries",e:"daily-expense",b:"booking",w:"admin-expense",r:"daily-wasooli"};
     void navigate(views[shortcut]);
     return;
   }

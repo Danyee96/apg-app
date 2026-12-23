@@ -4,8 +4,8 @@ set -euo pipefail
 windows_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
 output_dir="$windows_dir/../releases/windows"
 command -v makensis >/dev/null
-electron_version=${APG_WINDOWS_VERSION:-$(node -p 'require(process.argv[1]).devDependencies.electron' "$windows_dir/package.json")
-version=$(node -p 'require(process.argv[1]).version' "$windows_dir/package.json")}
+electron_version=$(node -p 'require(process.argv[1]).devDependencies.electron' "$windows_dir/package.json")
+version=${APG_WINDOWS_VERSION:-$(node -p 'require(process.argv[1]).version' "$windows_dir/package.json")}
 [[ "$version" =~ ^0\.0\.[0-9]{1,8}$ ]]
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

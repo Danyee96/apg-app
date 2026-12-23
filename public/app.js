@@ -4712,7 +4712,7 @@ document.addEventListener("keydown", (e) => {
     links[next]?.focus();
     return;
   }
-  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&["h","i","d","e","b","c","w","r"].includes(shortcut)){
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&session?.user&&["h","i","d","e","b","c","w","r","l"].includes(shortcut)){
     e.preventDefault();
     if(e.repeat)return;
     if(shortcut==="c"){
@@ -4722,7 +4722,7 @@ document.addEventListener("keydown", (e) => {
       openFinancialReport("cashbook");
       return;
     }
-    const views={h:"navigation",i:"incoming",d:"deliveries",e:"daily-expense",b:"booking",w:"admin-expense",r:"daily-wasooli"};
+    const views={h:"navigation",i:"incoming",d:"deliveries",e:"daily-expense",b:"booking",w:"admin-expense",r:"daily-wasooli",l:"daily-labour-expense"};
     void navigate(views[shortcut]);
     return;
   }

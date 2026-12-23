@@ -5372,6 +5372,7 @@ html[dir="rtl"] .wasooli-customer.wasooli-selected { box-shadow:inset -4px 0 #08
 .quick-customer-form .buttons { margin-top:1rem; }
 
 /* Pair each bilty with its service charges on narrow screens. */
+.u-mobile-next-bilty,.u-mobile-finish-bilties { display:none; }
 @media(max-width:650px) {
  .u-two-grids { display:flex; flex-direction:column; }
  .u-two-grids > section, .u-two-grids .u-pane, .u-two-grids table, .u-two-grids tbody { display:contents; }
@@ -5380,6 +5381,8 @@ html[dir="rtl"] .wasooli-customer.wasooli-selected { box-shadow:inset -4px 0 #08
  .u-two-grids tbody tr[data-u-service-row] { order:var(--u-mobile-order); background:#f2f7fb; border-bottom:3px solid #b8d6c5; }
  .u-two-grids tbody tr[data-u-service-row]::before { content:'Loading / Suzuki collections'; grid-column:1 / -1; padding:8px; font-weight:700; color:#36576c; }
  .u-two-grids tfoot { order:2147483646; }
+ .u-mobile-next-bilty { display:block; margin-top:8px; width:100%; }
+ .u-mobile-finish-bilties { display:block; }
 }
 
 .bilty-search-table tbody tr.bilty-delivered { background: #eef8f1; }

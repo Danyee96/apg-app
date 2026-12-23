@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('apg', Object.freeze({
   queueDelivery: input => ipcRenderer.invoke('queue-delivery', input),
   queueIncoming: input => ipcRenderer.invoke('queue-incoming', input),
   updateUnsentIncoming: (id, input) => ipcRenderer.invoke('update-unsent-incoming', id, input),
+  checkUpdate: () => ipcRenderer.invoke('check-update'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
   sync: () => ipcRenderer.invoke('sync'),
   syncStatus: () => ipcRenderer.invoke('sync-status'),
   signout: () => ipcRenderer.invoke('signout'),

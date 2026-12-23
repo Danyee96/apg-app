@@ -10,7 +10,12 @@
 </head>
 <body>
   <main>
-    <header><div><span class="eyebrow">AZAD PAKISTAN GOODS</span><h1>Desktop sync</h1></div><span class="badge">Development preview</span></header>
+    <header><div><span class="eyebrow">AZAD PAKISTAN GOODS</span><h1>Desktop sync</h1></div><span class="badge" id="desktop-version">Development preview</span></header>
+    <section class="actions update-controls" aria-label="Windows updates">
+      <p id="update-status" role="status">Windows updates</p>
+      <button id="check-update" type="button" class="secondary">Check for updates</button>
+      <button id="install-update" type="button" hidden>Update and restart</button>
+    </section>
     <p class="notice">Preview supports incoming goods and standard delivery. Offline access requires a recent online sign-in on this device.</p>
     <section id="login"><h2>Sign in</h2><p>Sign in online first to enable offline access for up to 24 hours.</p>
       <form id="login-form"><div class="login-shortcuts"><button type="button" class="secondary" data-login-email="waqas@gmail.com">Super admin</button><button type="button" class="secondary" data-login-email="tanveer@gmail.com">Munshi</button></div><label>Username<input id="username" autocomplete="username" required></label><label>Password<input id="password" type="password" autocomplete="current-password" required></label><button type="submit" value="online">Sign in online</button><button type="submit" value="offline" class="secondary">Sign in offline</button></form>

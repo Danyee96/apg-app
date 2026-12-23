@@ -4,7 +4,9 @@ The Windows preview supports offline incoming goods and standard deliveries. It 
 
 Build the unsigned x64 preview installer from the repository root with `bash windows/installer/build.sh`. It requires Node.js, NSIS (`makensis`), curl, unzip and shasum. The installer is written to `releases/windows/` and creates a per-user desktop shortcut. Local queues and cached data are stored separately from the installed application.
 
-The following requirements are for the production release, including code signing, in-app updates and Windows installation testing.
+Pushes to `main` build a new Windows preview on GitHub Actions. The workflow publishes the installer and its signed update manifest. The installed preview checks the feed on startup and when connectivity returns, and users can select **Check for updates** or **Update and restart**. The app verifies the manifest signature with its bundled release key, then verifies the installer checksum before launching it. The offline database remains in the per-user app data directory.
+
+The installer itself remains unsigned by Windows Authenticode. Test the install and in-place upgrade on Windows before operational rollout. The following requirements describe the production release.
 
 ## Existing application
 

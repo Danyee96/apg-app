@@ -1,6 +1,9 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { readFile, rm } = require('node:fs/promises');
+const { checkUpdate, downloadUpdate } = require('./update/updater.cjs');
 const { Outbox } = require('./offline/outbox.cjs');
 const { ApiSession } = require('./offline/session.cjs');
 const { incomingTransport } = require('./offline/customer_transport.cjs');
@@ -162,5 +165,29 @@ async function runSync() {
 ipcMain.handle('sync', runSync);
 ipcMain.handle('sync-status', () => { activeUser(); return autoSync.snapshot(); });
 ipcMain.handle('signout', () => { if (syncing) throw new Error('Wait for sync to finish.'); autoSync.stop(); api.clear(); principal = null; lookups = null; canCreateIncoming = false; canCreateDelivery = false; });
+let availableUpdate = null, installingUpdate = false;
+ipcMain.handle('check-update', async () => {
+  const current = app.getVersion();
+  if (process.platform !== 'win32' || process.arch !== 'x64' || !app.isPackaged && process.defaultApp) return { current, unsupported: true };
+  const key = await readFile(path.join(__dirname, 'update', 'update-public.pem'));
+  availableUpdate = await checkUpdate(current, key);
+  return { current, available: availableUpdate?.version || null };
+});
+ipcMain.handle('install-update', async () => {
+  if (!availableUpdate || installingUpdate || syncing) throw new Error('Check for updates and wait for sync to finish.');
+  installingUpdate = true;
+  let downloaded;
+  try {
+    downloaded = await downloadUpdate(availableUpdate);
+    if (syncing) throw new Error('Sync is in progress. Try again when it finishes.');
+    const child = spawn(downloaded.installer, ['/UPDATEPID=' + process.pid], { detached: true, stdio: 'ignore', windowsHide: true });
+    await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+    child.unref();
+    app.quit();
+  } catch (error) {
+    if (downloaded) await rm(downloaded.directory, { recursive: true, force: true });
+    throw error;
+  } finally { installingUpdate = false; }
+});
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { autoSync.stop(); if (queue) queue.close(); if (identity) identity.close(); api.clear(); });

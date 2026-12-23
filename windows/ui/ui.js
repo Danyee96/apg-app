@@ -140,3 +140,31 @@ $('incoming-form').addEventListener('submit', async event => {
   catch (error) { message(error.message || 'Could not save the entry.'); }
   finally { event.submitter.disabled = false; }
 });
+
+async function refreshUpdate(manual = false) {
+  const check = $('check-update'), install = $('install-update'), status = $('update-status');
+  if (check.disabled || install.disabled) return;
+  check.disabled = true;
+  if (manual) status.textContent = 'Checking for updates…';
+  try {
+    const result = await window.apg.checkUpdate();
+    $('desktop-version').textContent = `Preview ${result.current}`;
+    install.hidden = !result.available;
+    status.textContent = result.available ? `Version ${result.available} is available.`
+      : result.unsupported ? 'Updates are available in the installed Windows x64 app.' : 'APG is up to date.';
+  } catch {
+    if (manual) status.textContent = 'Update check unavailable. Check your connection and try again.';
+  } finally { check.disabled = false; }
+}
+$('check-update').addEventListener('click', () => refreshUpdate(true));
+$('install-update').addEventListener('click', async () => {
+  const install = $('install-update'), status = $('update-status');
+  install.disabled = true;
+  status.textContent = 'Downloading and verifying the update…';
+  try { await window.apg.installUpdate(); status.textContent = 'Restarting APG…'; }
+  catch (error) { status.textContent = error.message; }
+  finally { install.disabled = false; }
+});
+window.addEventListener('online', () => refreshUpdate());
+void refreshUpdate();
+setInterval(() => refreshUpdate(), 30 * 60 * 1000);

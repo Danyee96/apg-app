@@ -1,0 +1,48 @@
+name: Publish Windows preview
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apg-windows-preview
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test desktop workflows
+        run: npm --prefix windows test
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build installer
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          version="0.0.$((100 + RUN_NUMBER))"
+          echo "APG_WINDOWS_VERSION=$version" >> "$GITHUB_ENV"
+          APG_WINDOWS_VERSION="$version" bash windows/installer/build.sh
+      - name: Sign the update manifest
+        env:
+          APG_WINDOWS_UPDATE_SIGNING_KEY: ${{ secrets.APG_WINDOWS_UPDATE_SIGNING_KEY }}
+        run: node windows/installer/sign-release.cjs "releases/windows/APG-Desktop-Preview-${APG_WINDOWS_VERSION}-x64-Setup.exe" "$APG_WINDOWS_VERSION"
+      - name: Publish installer and signed update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="windows-preview-$APG_WINDOWS_VERSION"
+          gh release create "$tag" \
+            "releases/windows/APG-Desktop-Preview-${APG_WINDOWS_VERSION}-x64-Setup.exe" \
+            releases/windows/apg-windows.json \
+            --target "$GITHUB_SHA" --latest \
+            --title "APG Desktop Preview $APG_WINDOWS_VERSION" \
+            --notes "Windows x64 preview built from $GITHUB_SHA. Existing installations can update from within APG once they are on an updater-enabled version."

@@ -29,6 +29,7 @@
    close(true);
    if (changed) { control.dispatchEvent(new Event('input', {bubbles:true})); control.dispatchEvent(new Event('change', {bubbles:true})); }
    if(control.matches('#shipment-form [name=station_id]')&&control.value)control.form.elements.truck?.focus();
+   control.dispatchEvent(new Event('apg-dropdown-selected',{bubbles:true}));
   } else {
    control.value = option.value; close(true);
    control.dispatchEvent(new Event('input', {bubbles:true})); control.dispatchEvent(new Event('change', {bubbles:true}));

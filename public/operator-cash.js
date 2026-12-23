@@ -69,8 +69,13 @@ async function adminExpenseForm(){
  const loans=(await api('loan_report')).loans.filter(row=>Number(row.outstanding)>0);
  const cashDefault=d.cash_accounts.find(row=>row.id.startsWith('1-101-'))?.id||d.cash_accounts[0]?.id||'';
  const transferDefault=d.cash_accounts.find(row=>/easy\s*paisa/i.test(row.name)&&row.id!==cashDefault)?.id||d.cash_accounts.find(row=>row.id!==cashDefault)?.id||'';
- modal('Add admin expense','Choose the account used to pay this expense.',`<form id="admin-expense-form"><div class="form-grid">${selectField('expense_account_id','Expense account',[['','Choose expense account'],['transfer','Account transfer'],['loan_repayment','Return loan'],...d.expense_accounts.map(row=>[row.id,`${row.name} · ${row.id}`])], '',true)}${field('expense_category_display','Account category','','text','readonly')}<div id="loan-selection" hidden>${selectField('loan_id','Loan to repay',[['','Choose loan'],...loans.map(row=>[row.id,`${row.lender} · ${cash(row.outstanding)} remaining`])],'')}</div>${field('title','Expense details','','text','required maxlength="150"',true)}${field('amount','Amount (Rs)','','number','required min="0.01" step="0.01" data-money="true"')}${field('notes','Notes','','text','maxlength="1000"',true)}${selectField('cash_account_id','Paid from',d.cash_accounts.map(row=>[row.id,row.name]),cashDefault,true)}<div id="transfer-destination" hidden>${selectField('destination_account_id','Transfer to',[['','Choose destination'],...d.cash_accounts.map(row=>[row.id,row.name])],transferDefault)}<button type="button" class="btn transfer-swap" id="transfer-swap" aria-label="Switch source and destination accounts" title="Switch accounts">⇄ <span>Switch accounts</span></button></div></div><div id="daily-form-error" class="error" hidden></div><div class="form-actions">${btn('Cancel','close-modal')}<button class="btn primary" type="submit">Save expense</button></div></form>`);
- $('#admin-expense-form').dailyContext={request_key:crypto.randomUUID()};
+ modal('Add admin expense','Choose the account used to pay this expense.',`<form id="admin-expense-form"><div class="form-grid">${selectField('expense_account_id','Expense account',[['','Choose expense account'],['transfer','Account transfer'],['loan_repayment','Return loan'],...d.expense_accounts.map(row=>[row.id,`${row.name} · ${row.id}`])], '',true)}${field('expense_category_display','Account category','','text','readonly')}<div id="loan-selection" hidden>${selectField('loan_id','Loan to repay',[['','Choose loan'],...loans.map(row=>[row.id,`${row.lender} · ${cash(row.outstanding)} remaining`])],'')}</div>${field('title','Expense details','','text','required maxlength="150"',true)}${field('amount','Amount (Rs)','','number','required min="0.01" step="0.01" data-money="true"')}${field('notes','Notes','','text','maxlength="1000"',true)}${selectField('cash_account_id','Paid from',d.cash_accounts.map(row=>[row.id,row.name]),cashDefault,true)}<div id="transfer-destination" hidden>${selectField('destination_account_id','Transfer to',[['','Choose destination'],...d.cash_accounts.map(row=>[row.id,row.name])],transferDefault)}<button type="button" class="btn transfer-swap" id="transfer-swap" aria-label="Switch source and destination accounts" title="Switch accounts">⇄ <span>Switch accounts</span></button></div></div><div id="daily-form-error" class="error" hidden></div><div class="form-actions"><button class="btn primary" type="submit">Save expense</button>${btn('Cancel','close-modal')}</div></form>`);
+ const form=$('#admin-expense-form');
+ form.dailyContext={request_key:crypto.randomUUID()};
+ form.elements.expense_category_display.tabIndex=-1;
+ const account=form.elements.expense_account_id;
+ account.focus();
+ account.dispatchEvent(new Event('apg-open-dropdown',{bubbles:true}));
 }
 function dailyLedgerRows(rows){return rows.map(row=>`<tr class="daily-entry daily-${row.kind}" data-daily-entry="${row.id}"><td><button type="button" class="link" data-action="daily-entry" data-id="${row.id}">${esc(row.title)}</button><small>${row.kind==='collection'?row.title.startsWith('Daily Wasooli · ')?'Daily Wasooli':row.receipt_id?'Delivery collection':'Other cash received':'Expense'}</small><small>${fmtdate(row.dated)} · ${fmttime(row.created_at)}</small><small>By: ${esc(row.actor_name)} · ${esc(row.cash_account||row.cash_account_id)}</small>${Number(row.bilty_discount||0)+Number(row.loading_discount||0)+Number(row.suzuki_discount||0)>0?`<small class="daily-discount"><strong>Discount given: ${cash(Number(row.bilty_discount||0)+Number(row.loading_discount||0)+Number(row.suzuki_discount||0))}</strong></small>`:''}${Number(row.delivery_discount||0)>0?`<small class="daily-discount"><strong>Delivery discount: ${cash(row.delivery_discount)}</strong></small>`:''}${row.notes?`<p>${esc(row.notes)}</p>`:''}<span class="daily-running-balance">Cash balance after entry: ${cash(row.running_balance)}</span><div style="margin-top:10px"><button type="button" class="btn small" data-action="daily-entry" data-id="${row.id}">${icon('eye')}View details</button>${row.can_edit?` <button type="button" class="btn small" data-action="daily-expense-edit" data-id="${row.id}">Edit expense</button>`:''}${row.admin_refund?` <button type="button" class="btn small" data-action="daily-refund-remove" data-id="${row.id}">Remove from Munshi ledger</button>`:''}</div></td><td class="daily-outgoing">${row.kind==='expense'?cash(row.amount):'—'}</td><td class="daily-incoming">${row.kind==='collection'?cash(row.amount):'—'}</td></tr>`).join('');}
 let dailyHistoryPopup=null;
@@ -179,6 +184,28 @@ document.addEventListener('keydown',event=>{const picker=$('.labour-calendar[ope
 
 document.addEventListener('change',event=>{if(event.target.name!=='expense_type'||event.target.form?.id!=='daily-expense-form')return;const form=event.target.form,advance=event.target.value==='labour_advance';form.querySelector('#daily-labour-name').hidden=!advance;form.elements.labour_name.required=advance;form.elements.title.required=!advance;form.elements.title.closest('.field').hidden=advance;if(advance)form.elements.labour_name.focus();});
 
+function adminExpenseFocusNext(control){
+ const form=control.form;
+ const fields=[...form.querySelectorAll('input:not([type=hidden]),select,textarea,[type=submit]')].filter(field=>!field.disabled&&!field.readOnly&&!field.closest('[hidden]')&&field.getClientRects().length);
+ const next=fields[fields.indexOf(control)+1];
+ if(next){next.focus();if(next.matches('input'))next.select?.();}
+}
+document.addEventListener('keydown',event=>{
+ if(event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(event.code==='KeyA'||event.key.toLowerCase()==='a')&&state.view==='admin-expense'&&isSuper()&&!$('#modal').open&&!$('#print-preview').open){
+  event.preventDefault();event.stopImmediatePropagation();
+  if(!event.repeat)$('[data-action="daily-admin-new"]')?.click();
+  return;
+ }
+ const field=event.target;
+ if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!field.matches('#admin-expense-form input:not([type=hidden]),#admin-expense-form select,#admin-expense-form textarea'))return;
+ if(field.matches('select')&&(!field.value||field.dataset.dropdownOpen==='true'))return;
+ if(field.readOnly)return;
+ event.preventDefault();event.stopImmediatePropagation();
+ if(!event.repeat)adminExpenseFocusNext(field);
+},true);
+document.addEventListener('apg-dropdown-selected',event=>{
+ if(event.target.matches('#admin-expense-form select')&&event.target.value)adminExpenseFocusNext(event.target);
+});
 document.addEventListener('change',event=>{
  if(event.target.id==='admin-expense-category-filter'){adminExpenseCategory=event.target.value;state.page=0;render();return;}
  if(event.target.name==='expense_account_id'&&event.target.form?.id==='admin-expense-form'){

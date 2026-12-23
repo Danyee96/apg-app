@@ -30,7 +30,7 @@ def check(base,database,password):
   rows=ops.call('wasooli_customers',params={'search':q,'area':'Test Market'})['rows'];assert len(rows)==1 and rows[0]['id']==customer and rows[0]['outstanding']==80000
  details=ops.call('wasooli_customer',params={'account_id':customer});assert details['summary']['outstanding']==80000 and len(details['debts'])==2
  pay={'request_key':str(uuid.uuid4()),'account_id':customer,'operator_id':munshi,'period_token':details['operators'][0]['period_token'],'balance_version':details['balance_version'],'amount':'650','dated':today,'cash_account_id':cash,'notes':'Market visit'}
- got=ops.call('wasooli_collect',pay,status=201);assert got['amount']==65000 and got['credit']==0;assert ops.call('wasooli_collect',pay,status=201)['replayed']
+ submission=ops.call('wasooli_collect',pay,status=201);got=admin.call('approve_munshi_submission',{'id':submission['id'],'balance_version':pay['balance_version']},status=201);assert got['amount']==65000 and got['credit']==0;assert ops.call('wasooli_collect',pay,status=201)['replayed']
  d=ops.call('wasooli_customer',params={'account_id':customer});assert d['summary']['outstanding']==15000 and sum(x['amount'] for x in d['history'])==65000
  assert admin.call('unified_delivery',params={'id':old})['lines'][0]['bilty_balance']==0 and admin.call('unified_delivery',params={'id':new})['lines'][0]['bilty_balance']==15000
  ledger=ops.call('daily_expense');assert ledger['totals']['received']==65000 and ledger['total']==1 and ledger['rows'][0]['amount']==65000
@@ -60,7 +60,7 @@ def check(base,database,password):
  customer=admin.call('save_customer',{'name':'Wasooli correction customer','group_code':'116','area':'Test Market','mobile':'03001234567'})['id']
  correction_old=delivery('WAS-CORRECT-OLD',500);correction_new=delivery('WAS-CORRECT-NEW',300)
  details=ops.call('wasooli_customer',params={'account_id':customer});payment={'request_key':str(uuid.uuid4()),'account_id':customer,'operator_id':munshi,'period_token':details['operators'][0]['period_token'],'balance_version':details['balance_version'],'amount':'650','dated':today,'cash_account_id':cash}
- collected=ops.call('wasooli_collect',payment,status=201);doc=admin.call('unified_delivery',params={'id':correction_old});line=doc['lines'][0]
+ submission=ops.call('wasooli_collect',payment,status=201);collected=admin.call('approve_munshi_submission',{'id':submission['id'],'balance_version':payment['balance_version']},status=201);doc=admin.call('unified_delivery',params={'id':correction_old});line=doc['lines'][0]
  change={'id':correction_old,'version':doc['version'],'request_key':str(uuid.uuid4()),'dated':doc['header']['dated'],'received_date':today,'receiver':doc['header']['receiver'],'mobile':doc['header']['mobile'],'cnic':doc['header']['cnic'],'remarks':doc['header']['remarks'],'cash_account_id':cash,'items':[{'id':line['delivery_item_id'],'discount':'0','loading':'0','suzuki':'0','bilty_received':'0','bilty_correction':True,'bilty_correction_previous':'500','bilty_correction_amount':'300'}]}
  admin.call('save_unified_delivery',change,status=201)
  details=ops.call('wasooli_customer',params={'account_id':customer});assert details['summary']['outstanding']==35000

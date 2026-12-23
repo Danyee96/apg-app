@@ -223,12 +223,12 @@ function operator_cash_record_receipt(int $receipt,array $actor): void {
  run("INSERT INTO operator_cash_entries(period_id,operator_id,kind,dated,amount,title,notes,cash_account_id,receipt_id,actor_id,actor_name) VALUES(?,?,'collection',?,?,?,?,?,?,?,?)",[$period['id'],$operator['id'],$r['dated'],$r['amount'],'Delivery '.$r['reference'],$r['notes'],$r['cash_account_id'],$receipt,$operator['id'],$r['created_by']]);
  audit('automatic delivery collection','operator_cash',$receipt);
 }
-function operator_cash_expense(array $p,array $user): array {
+function operator_cash_expense(array $p,array $user,bool $insideTransaction=false): array {
  if($user['role']!=='operations')throw new RuntimeException('Record Munshi expenses from the Munshi account. Use admin expenses for super-admin spending.',403);
  $owner=operator_cash_owner($user,$p);if(!$owner)throw new InvalidArgumentException('Choose a munshi.');
  if(!empty($p['id'])||isset($p['receipt_id']))throw new RuntimeException('Saved ledger entries cannot be edited.',403);if(isset($p['kind'])&&$p['kind']!=='expense')throw new InvalidArgumentException('Incoming cash is recorded automatically from deliveries.');
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid expense request key.');$hash=shipment_version($p);
- return transaction(function()use($p,$user,$owner,$key,$hash){
+ $save=function()use($p,$user,$owner,$key,$hash){
   $prior=one('SELECT * FROM operator_cash_entries WHERE request_key=?',[$key]);
   if($prior){if((int)$prior['operator_id']!==(int)$owner['id']||(int)$prior['actor_id']!==(int)$user['id']||!hash_equals($prior['request_hash'],$hash))throw new RuntimeException('This expense request was already used for different values.',409);return ['id'=>$prior['id'],'period_id'=>$prior['period_id'],'replayed'=>true];}
   if($user['role']==='operations'&&isset($p['operator_id'])&&(int)$p['operator_id']!==(int)$user['id'])throw new RuntimeException('You can only record your own expenses.',403);
@@ -243,14 +243,14 @@ function operator_cash_expense(array $p,array $user): array {
   run("INSERT INTO operator_cash_entries(period_id,operator_id,kind,dated,amount,title,notes,cash_account_id,expense_account_id,voucher_id,actor_id,actor_name,request_key,request_hash) VALUES(?,?,'expense',?,?,?,?,?,?,?,?,?,?,?)",[$period['id'],$owner['id'],$dated,$amount,$title,$notes,$cash,$expense,$voucher,$user['id'],$user['username'],$key,$hash]);$id=(int)db()->lastInsertId();audit('recorded expense','operator_cash',$id);
   if($labourName!=='')run('INSERT INTO labour_advances(entry_id,labour_name) VALUES(?,?)',[$id,$labourName]);
   $balance=operator_cash_totals($period)['balance'];return ['id'=>$id,'period_id'=>$period['id'],'balance'=>$balance,'warning'=>$balance<0?'Expenses exceed collections. The munshi is owed the difference.':null];
- });
+ };return $insideTransaction?$save():transaction($save);
 }
-function operator_cash_manual_receipt(array $p,array $user): array {
+function operator_cash_manual_receipt(array $p,array $user,bool $insideTransaction=false): array {
  if($user['role']!=='operations')throw new RuntimeException('Record other cash received from the Munshi account.',403);
  $owner=operator_cash_owner($user,$p);if(!$owner)throw new InvalidArgumentException('Choose a munshi.');
  if(!empty($p['id'])||isset($p['receipt_id']))throw new RuntimeException('Saved ledger entries cannot be edited.',403);if(isset($p['kind'])&&$p['kind']!=='collection')throw new InvalidArgumentException('Choose manual cash received.');
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid cash receipt request key.');$hash=shipment_version($p);
- return transaction(function()use($p,$user,$owner,$key,$hash){
+ $save=function()use($p,$user,$owner,$key,$hash){
   $prior=one('SELECT * FROM operator_cash_entries WHERE request_key=?',[$key]);
   if($prior){if((int)$prior['operator_id']!==(int)$owner['id']||(int)$prior['actor_id']!==(int)$user['id']||!hash_equals($prior['request_hash'],$hash))throw new RuntimeException('This cash receipt request was already used for different values.',409);return ['id'=>$prior['id'],'period_id'=>$prior['period_id'],'replayed'=>true];}
   if($user['role']==='operations'&&isset($p['operator_id'])&&(int)$p['operator_id']!==(int)$user['id'])throw new RuntimeException('You can only record your own cash receipts.',403);
@@ -262,19 +262,20 @@ function operator_cash_manual_receipt(array $p,array $user): array {
   $period=operator_cash_open((int)$owner['id'],true);$voucher=delivery_system_voucher('RV',$dated,'Manual cash received · '.$owner['username'].' · '.$title,[[$cash,$amount,0],[$expense,0,$amount]]);
   run("INSERT INTO operator_cash_entries(period_id,operator_id,kind,dated,amount,title,notes,cash_account_id,expense_account_id,voucher_id,actor_id,actor_name,request_key,request_hash) VALUES(?,?,'collection',?,?,?,?,?,?,?,?,?,?,?)",[$period['id'],$owner['id'],$dated,$amount,$title,$notes,$cash,null,$voucher,$user['id'],$user['username'],$key,$hash]);$id=(int)db()->lastInsertId();audit('recorded manual cash received','operator_cash',$id);
   $balance=operator_cash_totals($period)['balance'];return ['id'=>$id,'period_id'=>$period['id'],'balance'=>$balance,'warning'=>$balance<0?'Expenses exceed collections. The munshi is owed the difference.':null];
- });
+ };return $insideTransaction?$save():transaction($save);
 }
-function operator_cash_clear(array $p,array $user): array {
+function operator_cash_clear(array $p,array $user,bool $insideTransaction=false): array {
  if($user['role']!=='super_admin')throw new RuntimeException('Only super admin can clear a receivable.',403);
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid clearance request key.');$hash=shipment_version($p);
- return transaction(function()use($p,$user,$key,$hash){
+ $save=function()use($p,$user,$key,$hash){
   $prior=one('SELECT * FROM operator_cash_periods WHERE close_request_key=?',[$key]);if($prior){if(!hash_equals($prior['close_request_hash'],$hash)||(int)$prior['closed_by']!==(int)$user['id'])throw new RuntimeException('This clearance request was already used for different values.',409);return ['id'=>$prior['id'],'amount'=>$prior['settlement_amount'],'replayed'=>true];}
   $period=one('SELECT * FROM operator_cash_periods WHERE id=? AND closed_at IS NULL',[(int)($p['period_id']??0)]);if(!$period)throw new RuntimeException('This period is already cleared or does not exist.',409);
   if(!hash_equals(operator_cash_version($period),(string)($p['version']??'')))throw new RuntimeException('New entries changed this receivable. Refresh and review before clearing.',409);
+  if(one("SELECT id FROM munshi_submissions WHERE status='pending' AND submitted_by=?",[$period['operator_id']])||one("SELECT id FROM cash_collection_submissions WHERE status='pending' AND submitted_by=?",[$period['operator_id']]))throw new RuntimeException('Approve or discard pending Munshi entries before clearing the balance.',409);
   $totals=operator_cash_totals($period);if(!$totals['count'])throw new InvalidArgumentException('There are no entries to clear.');
   run('UPDATE operator_cash_periods SET closed_at=CURRENT_TIMESTAMP,closed_by=?,settlement_amount=?,settlement_note=?,close_request_key=?,close_request_hash=? WHERE id=?',[$user['id'],$totals['balance'],text($p,'notes',1000),$key,$hash,$period['id']]);audit('cleared operator receivable','operator_cash_period',$period['id']);
   return ['id'=>$period['id'],'amount'=>$totals['balance']];
- });
+ };return $insideTransaction?$save():transaction($save);
 }
 // A single customer payment can create receipts on several old deliveries.
 // Present those immutable ledger entries once, under the delivery where cash was taken.
@@ -382,6 +383,20 @@ function daily_labour_expense(array $p): array {
  $loading=array_sum(array_column($deliveries,'loading'));$suzuki=array_sum(array_column($deliveries,'suzuki'));$bonus=array_sum(array_column($incoming,'labour_bonus'));$quantity=array_sum(array_column($incoming,'quantity'));$half=intdiv($suzuki+1,2);$shahG=$quantity*100;$advancesTotal=array_sum(array_column($advances,'amount'));$gross=$loading+$half+$bonus+$shahG;
  return ['dated'=>$date,'loading'=>$loading,'suzuki'=>$suzuki,'half_suzuki'=>$half,'labour_bonus'=>$bonus,'quantity'=>$quantity,'shah_g'=>$shahG,'gross'=>$gross,'advances_total'=>$advancesTotal,'total'=>$gross-$advancesTotal,'deliveries'=>$deliveries,'incoming'=>$incoming,'advances'=>$advances];
 }
+function operator_cash_save_direct(string $kind,array $p,array $user): array {
+ if($user['role']!=='operations')fail('Record this entry from the Munshi account.',403);
+ $owner=operator_cash_owner($user,$p);
+ return transaction(function()use($kind,$p,$owner){
+  $prior=one('SELECT id,kind,submitted_by,request_hash,status,result_json FROM munshi_submissions WHERE request_key=?',[text($p,'request_key',100,true)]);
+  if($prior){
+   if($prior['kind']!==$kind||(int)$prior['submitted_by']!==(int)$owner['id']||!hash_equals($prior['request_hash'],shipment_version([$kind,$p])))throw new RuntimeException('This submission request was already used.',409);
+   if($prior['status']==='discarded')throw new RuntimeException('This entry was discarded. Submit a new entry.',409);
+   if($prior['status']==='approved')return [...json_decode($prior['result_json'],true),'replayed'=>true];
+   return ['id'=>$prior['id'],'pending'=>true,'replayed'=>true];
+  }
+  return munshi_post_submission($kind,$p,$owner);
+ });
+}
 function operator_cash_routes(string $action,string $method,array $p,array $user): void {
  if(in_array($action,['admin_expenses','save_admin_expense','save_account_transfer','save_cashbook_deposit','loan_report','save_loan_repayment','labour_clearance_summary','save_labour_clearance','save_labour_payable_reset'],true)){
   if($user['role']!=='super_admin')fail('Only the super admin can manage admin expenses.',403);
@@ -402,8 +417,8 @@ function operator_cash_routes(string $action,string $method,array $p,array $user
  if($action==='daily_labour_expense'&&$method==='GET')response(daily_labour_expense($_GET));
  if($action==='daily_expense_entry'&&$method==='GET')response(operator_cash_entry((int)($_GET['id']??0),$user));
  if($action==='edit_daily_expense'&&$method==='POST')response(operator_cash_entry_edit($p,$user),201);
- if($action==='save_daily_expense'&&$method==='POST')response(operator_cash_expense($p,$user),201);
- if($action==='save_daily_cash_received'&&$method==='POST')response(operator_cash_manual_receipt($p,$user),201);
+ if($action==='save_daily_expense'&&$method==='POST')response(operator_cash_save_direct('expense',$p,$user),201);
+ if($action==='save_daily_cash_received'&&$method==='POST')response(operator_cash_save_direct('cash',$p,$user),201);
  if($action==='clear_operator_receivable'&&$method==='POST')response(operator_cash_clear($p,$user),201);
  fail('Method not allowed.',405);
 }

@@ -24,7 +24,7 @@ try {
   if((int)($_SERVER['CONTENT_LENGTH']??0)>200000)fail('Request too large.',413);
   $p=json_decode(file_get_contents('php://input'),true,64,JSON_THROW_ON_ERROR);if(!is_array($p))fail('Invalid request.');
  }elseif($method!=='GET')fail('Method not allowed.',405);
- migrate_access();migrate_areas();migrate_temporary_customers();migrate_incoming_approvals();migrate_incoming_bonuses();migrate_delivery_edits();migrate_delivery_approvals();migrate_delivery_cash();migrate_goods_catalog();migrate_goods_names();migrate_service_advances();migrate_service_refunds();migrate_delivery_unified();migrate_service_advance_account();migrate_easypaisa_account();migrate_delivery_customer_collections();migrate_delivery_last_receipts();migrate_operator_cash();migrate_labour_advances();migrate_delivery_expenses();migrate_wasooli();migrate_customer_advances();migrate_bookings();
+ migrate_access();migrate_areas();migrate_temporary_customers();migrate_incoming_approvals();migrate_incoming_bonuses();migrate_delivery_edits();migrate_delivery_approvals();migrate_delivery_cash();migrate_goods_catalog();migrate_goods_names();migrate_service_advances();migrate_service_refunds();migrate_delivery_unified();migrate_service_advance_account();migrate_easypaisa_account();migrate_delivery_customer_collections();migrate_delivery_last_receipts();migrate_operator_cash();migrate_labour_advances();migrate_delivery_expenses();migrate_wasooli();migrate_customer_advances();migrate_bookings();migrate_munshi_approvals();
  $current=current_user();
  $hasUser=(bool)one('SELECT id FROM users LIMIT 1');
  if($action==='session'&&$method==='GET')response(['setup'=>!$hasUser,'user'=>$current['username']??null,'profile'=>$current?public_user($current):null,'permissions'=>$current?effective_permissions($current):[],'csrf'=>$_SESSION['csrf'],'backup_date'=>one("SELECT value FROM meta WHERE key='backup_date'")['value']??'2026-10-31','history_start'=>one("SELECT value FROM meta WHERE key='history_start'")['value']??'2017-10-28']);
@@ -48,6 +48,7 @@ try {
  access_routes($action,$method,$p??[],$current);
  authorize_action($action,$method,$p??[],$current);
  booking_routes($action,$method,$p??[],$current);
+ munshi_approval_routes($action,$method,$p??[],$current);
  $expenseCategories=function(){
   $saved=json_decode(one("SELECT value FROM meta WHERE key='expense_category_settings'")['value']??'{}',true)?:[];
   foreach(query("SELECT group_code,MIN(group_name) name FROM accounts WHERE id LIKE '5-%' GROUP BY group_code ORDER BY group_code") as $group){$code=(string)$group['group_code'];if(!isset($saved[$code]))$saved[$code]=['name'=>$group['name'],'visible'=>true];}
@@ -172,7 +173,7 @@ try {
   });response(['ok'=>true,'id'=>$id]);
  }
  if($action==='incoming_submission'&&$method==='GET'){
-  $row=one("SELECT * FROM incoming_submissions WHERE id=? AND status='pending'",[(int)($_GET['id']??0)]);if(!$row)fail('Pending entry not found.',404);$payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);$payload['items']=array_map(fn($item)=>goods_item_labels([...$item,...goods_classification($item)]),$payload['items']);response(['id'=>$row['id'],'submitted_name'=>$row['submitted_name'],'submitted_at'=>$row['submitted_at'],'payload'=>$payload]);
+  $row=one("SELECT * FROM incoming_submissions WHERE id=? AND status='pending'",[(int)($_GET['id']??0)]);if(!$row)fail('Pending entry not found.',404);$payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);$payload['items']=array_map(fn($item)=>goods_item_labels([...$item,...goods_classification($item)]),$payload['items']);response(['id'=>$row['id'],'submitted_name'=>$row['submitted_name'],'submitted_at'=>$row['submitted_at'],'version'=>shipment_version([$row['payload']]),'payload'=>$payload]);
  }
  if($action==='shipments'&&$method==='GET'){
   $kind=text($_GET,'kind',10)?:'incoming';if(!in_array($kind,['incoming','booking'],true))fail('Invalid shipment type.');$where=' WHERE s.kind=?';$args=[$kind];
@@ -204,6 +205,18 @@ try {
    $v['service_advance']=$kind==='incoming'?money($l,'service_advance'):0;
    $v['total']=goods_total($v,$kind);if($v['advance']>$v['total'])$warnings[]='Bilty '.$bilty.': advance is greater than the bilty total.';if($v['service_advance']>$v['loading']+$v['suzuki'])$warnings[]='Bilty '.$bilty.': loading / Suzuki advance is greater than service charges.';if($kind==='incoming'&&($v['rent']||$v['local_charge']))fail('Rent and local charges belong to bookings.');$v['_id']=filter_var($l['id']??0,FILTER_VALIDATE_INT);if($v['_id']===false||$v['_id']<0)fail('Invalid bilty identifier.');$clean[]=$v;
   }
+  if(!empty($p['update_pending'])){
+   if($current['role']!=='super_admin'||$kind!=='incoming'||empty($p['pending_id'])||!empty($p['id']))fail('Only the super admin can update pending incoming goods.',403);
+   $id=(int)$p['pending_id'];
+   foreach(['truck_amount','commission','labour_bonus','munshi_bonus'] as $name)money($p,$name);
+   $payload=array_intersect_key($p,array_flip(['kind','dated','station_id','truck','driver','driver_mobile','driver_cnic','challan','truck_amount','commission','labour_bonus','munshi_bonus','remarks','items']));
+   transaction(function()use($id,$p,$payload,$current){
+    $row=one("SELECT * FROM incoming_submissions WHERE id=? AND status='pending'",[$id]);
+    if(!$row||!hash_equals(shipment_version([$row['payload']]),(string)($p['pending_version']??'')))throw new RuntimeException('This submission changed. Reopen it before editing.',409);
+    $json=record_approval_revision('incoming',$id,$row['payload'],$payload,$current);
+    run('UPDATE incoming_submissions SET payload=? WHERE id=?',[$json,$id]);
+   });response(['id'=>$id,'pending'=>true,'reference'=>'PENDING-'.$id]);
+  }
   if($kind==='incoming'&&$current['role']==='operations'){
    if(!empty($p['id'])||!empty($p['pending_id']))fail('Operations can submit new incoming goods for approval only.',403);
    $pendingLines=[];foreach($lines as $index=>$line){$classified=goods_item_labels($clean[$index]);$pendingLines[]=[...$line,'goods_category_id'=>$classified['goods_category_id'],'goods_subcategory_id'=>$classified['goods_subcategory_id'],'goods_custom'=>$classified['goods_custom'],'goods_type'=>$classified['goods_type'],'detail'=>$classified['detail']];}
@@ -214,7 +227,7 @@ try {
   if(!empty($p['pending_id'])&&($current['role']!=='super_admin'||$kind!=='incoming'||!empty($p['id'])))fail('Only the super admin can approve incoming goods.',403);
   $result=transaction(function()use($p,$kind,$dated,$station,$truck,$driver,$clean,$offlineKey,$offlineHash,$current,$warnings){
    if($offlineKey!==null&&($prior=offline_shipment_replay($offlineKey,(int)$current['id'],$offlineHash))!==null)return $prior;
-   if(!empty($p['pending_id'])){if(!one("SELECT id FROM incoming_submissions WHERE id=? AND status='pending'",[(int)$p['pending_id']]))throw new RuntimeException('This submission was already approved or is unavailable.',409);}
+   if(!empty($p['pending_id'])){$submission=one("SELECT payload FROM incoming_submissions WHERE id=? AND status='pending'",[(int)$p['pending_id']]);if(!$submission)throw new RuntimeException('This submission was already approved or is unavailable.',409);if(isset($p['pending_version'])&&!hash_equals(shipment_version([$submission['payload']]),(string)$p['pending_version']))throw new RuntimeException('This submission changed. Reopen it before approving.',409);}
    if(!empty($p['id'])){
     $id=filter_var($p['id'],FILTER_VALIDATE_INT);if(!$id)throw new InvalidArgumentException('Invalid shipment identifier.');
     $before=shipment_snapshot($id);if(!$before['header'])throw new RuntimeException('Shipment not found.',404);

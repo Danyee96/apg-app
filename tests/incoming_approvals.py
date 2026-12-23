@@ -31,6 +31,8 @@ def check(base,database,password):
  pending_id=result['id'];assert db.execute('SELECT count(*) FROM shipments').fetchone()[0]==count and db.execute('SELECT count(*) FROM items').fetchone()[0]==items
  assert any(r['id']==pending_id for r in ops.call('pending_incoming')['rows'])
  assert not other.call('pending_incoming')['rows']
+ assert any(r['id']==pending_id and r['kind']=='incoming' for r in admin.call('approvals')['rows'])
+ ops.call('approvals',status=403)
  assert not admin.call('bilties',params={'kind':'incoming','bilty_exact':'PENDING-TEST'})['rows']
  ops.call('incoming_submission',params={'id':pending_id},status=403)
  ops.call('save_shipment',{**payload,'pending_id':pending_id},status=403)
@@ -39,10 +41,14 @@ def check(base,database,password):
  invalid={**draft['payload'],'pending_id':pending_id,'truck':''};admin.call('save_shipment',invalid,status=422)
  assert db.execute('SELECT status FROM incoming_submissions WHERE id=?',(pending_id,)).fetchone()[0]=='pending'
  approval={**draft['payload'],'pending_id':pending_id,'truck':'ADMIN-CORRECTED','labour_bonus':'175.75','items':[{**draft['payload']['items'][0],'godown':'80','qty':3}]}
- saved=admin.call('save_shipment',approval,status=201);admin.call('save_shipment',approval,status=409)
+ updated=admin.call('save_shipment',{**approval,'update_pending':True,'pending_version':draft['version']})
+ assert updated['pending'] and db.execute('SELECT count(*) FROM shipments').fetchone()[0]==count
+ revised=admin.call('incoming_submission',params={'id':pending_id});assert revised['payload']['truck']=='ADMIN-CORRECTED'
+ saved=admin.call('save_shipment',{**revised['payload'],'pending_id':pending_id},status=201);admin.call('save_shipment',approval,status=409)
  assert db.execute('SELECT count(*) FROM shipments').fetchone()[0]==count+1
  row=db.execute('SELECT * FROM incoming_submissions WHERE id=?',(pending_id,)).fetchone();assert row['status']=='approved' and row['shipment_id']==saved['id'] and row['approved_by'] is not None
- assert json.loads(row['payload'])['items'][0]['godown']=='70'
+ assert json.loads(row['payload'])['items'][0]['godown']=='80'
+ revision=db.execute("SELECT before_payload FROM approval_revisions WHERE kind='incoming' AND submission_id=?",(pending_id,)).fetchone();assert json.loads(revision[0])['items'][0]['godown']=='70'
  approved=admin.call('shipment',params={'id':saved['id']});assert approved['labour_bonus']==17575 and approved['munshi_bonus']==7550;assert approved['truck']=='ADMIN-CORRECTED' and approved['items'][0]['godown']==8000 and approved['items'][0]['qty']==3 and approved['items'][0]['service_advance']==6000
  restricted=ops.call('shipment',params={'id':saved['id']});assert restricted['items'][0]['godown']==8000 and restricted['items'][0]['total']==28000 and restricted['items'][0]['stored_total']==28000
  listed=ops.call('shipments',params={'kind':'incoming','search':'ADMIN-CORRECTED'});assert listed['rows'][0]['total']==28000

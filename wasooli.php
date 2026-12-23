@@ -150,9 +150,9 @@ function wasooli_details(string $account,array $user,int $page=0): array {
  $serviceHistory=query("SELECT c.dated,w.amount,d.reference,l.bilty,c.actor_id,u.username,w.category FROM wasooli_service_discounts w JOIN wasooli_collections c ON c.id=w.collection_id JOIN delivery_items di ON di.id=w.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN delivery_unified_lines l ON l.delivery_item_id=di.id JOIN users u ON u.id=c.actor_id WHERE c.account_id=? ORDER BY w.id DESC LIMIT 30",[$account]);$discountHistory=array_merge($discountHistory,$serviceHistory);usort($discountHistory,fn($a,$b)=>strcmp($b['dated'],$a['dated']));
  return ['customer'=>$customer,'advances'=>$advances,'advance_allocations'=>customer_advance_history($account),'summary'=>$summary,'balance_version'=>shipment_version($all),'debts'=>$rows,'debt_total'=>$count,'debt_page'=>$page,'history'=>$history,'discount_history'=>$discountHistory,'has_delivery'=>(bool)$last,'operators'=>$operators,'cash_accounts'=>query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id")];
 }
-function wasooli_save(array $p,array $actor): array {
+function wasooli_save(array $p,array $actor,bool $insideTransaction=false): array {
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid collection request key.');$hash=shipment_version($p);
- return transaction(function()use($p,$actor,$key,$hash){
+ $save=function()use($p,$actor,$key,$hash){
   $existing=one('SELECT * FROM wasooli_collections WHERE request_key=?',[$key]);if($existing){if((int)$existing['actor_id']!==(int)$actor['id']||!hash_equals($existing['request_hash'],$hash))throw new RuntimeException('This collection request was already used for different values.',409);return ['id'=>$existing['id'],'amount'=>$existing['amount'],'replayed'=>true];}
   $customer=wasooli_customer(text($p,'account_id',40,true));if($customer['status']!=='A')throw new InvalidArgumentException('Choose an active customer.');$owner=$actor['role']==='super_admin'?$actor:operator_cash_owner($actor,['operator_id'=>(int)($p['operator_id']??0)]);if(!$owner||empty($owner['active'])||!in_array($owner['role'],['operations','super_admin'],true))throw new InvalidArgumentException('Choose an active munshi.');
   if($actor['role']!=='super_admin'&&!hash_equals(operator_cash_token((int)$owner['id']),text($p,'period_token',100,true)))throw new RuntimeException('The munshi ledger was cleared. Refresh before collecting.',409);
@@ -187,7 +187,7 @@ foreach($debts as $debt){if(!empty($debt['pending_cash']))throw new RuntimeExcep
   foreach($targets as $deliveryId=>$allocation){unified_adopt($deliveryId);$invoice=delivery_cash_invoice($deliveryId);$items=[];foreach($invoice['lines'] as $line){$part=$allocation[(int)$line['delivery_item_id']]??[];$entry=['id'=>$line['delivery_item_id']];foreach(['bilty_received','loading_received','suzuki_received','legacy_service_received'] as $field)$entry[$field]=amount_decimal($part[$field]??0);$items[]=$entry;}$receipt=unified_record_cash(['delivery_id'=>$deliveryId,'version'=>$invoice['version'],'request_key'=>'wasooli-'.hash('sha256',$key.'-'.$deliveryId),'dated'=>$dated,'cash_account_id'=>$cash,'notes'=>mb_substr('Daily Wasooli · '.$customer['name'].($notes?' · '.$notes:''),0,500),'items'=>$items],$actor,true,0,false);run('INSERT INTO wasooli_receipts(collection_id,receipt_id) VALUES(?,?)',[$collection,$receipt['id']]);}
   $entry=null;if($actor['role']!=='super_admin'){$period=operator_cash_open((int)$owner['id'],true);$title='Daily Wasooli · '.$customer['name'];run("INSERT INTO operator_cash_entries(period_id,operator_id,kind,dated,amount,title,notes,cash_account_id,actor_id,actor_name) VALUES(?,?,'collection',?,?,?,?,?,?,?)",[$period['id'],$owner['id'],$dated,$amount,$title,$notes,$cash,$actor['id'],$actor['username']]);$entry=(int)db()->lastInsertId();run('UPDATE wasooli_collections SET operator_entry_id=? WHERE id=?',[$entry,$collection]);}audit('received daily wasooli','wasooli',$collection);
   return ['id'=>$collection,'amount'=>$amount,'discount'=>$discount+array_sum(array_column($serviceDiscounts,'amount')),'credit'=>$remaining,'operator_entry_id'=>$entry];
- });
+ };return $insideTransaction?$save():transaction($save);
 }
 function wasooli_correct_collection(array $p,array $admin): array {
  if($admin['role']!=='super_admin')throw new RuntimeException('Only the super admin can correct Wasooli payments.',403);
@@ -268,6 +268,245 @@ function wasooli_correct_collection(array $p,array $admin): array {
 function wasooli_routes(string $action,string $method,array $p,array $user): void {
  if($action==='wasooli_customers'&&$method==='GET')response(wasooli_list($_GET));
  if($action==='wasooli_customer'&&$method==='GET')response(wasooli_details(text($_GET,'account_id',40,true),$user,max(0,(int)($_GET['page']??0))));
- if($action==='wasooli_collect'&&$method==='POST')response(wasooli_save($p,$user),201);
+ if($action==='wasooli_collect'&&$method==='POST')response($user['role']==='operations'?munshi_submit('wasooli',$p,$user):wasooli_save($p,$user),201);
  if($action==='edit_wasooli_collection'&&$method==='POST')response(wasooli_correct_collection($p,$user),201);
+}
+
+function migrate_munshi_approvals(): void {
+ if(one("SELECT value FROM meta WHERE key='munshi_approvals_version' AND value='3'"))return;
+ transaction(function(){
+  $version=one("SELECT value FROM meta WHERE key='munshi_approvals_version'")['value']??null;
+  if($version==='3')return;
+  if($version==='1')run('ALTER TABLE munshi_submissions RENAME TO munshi_submissions_v1');
+  run("CREATE TABLE IF NOT EXISTS munshi_submissions(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL CHECK(kind IN ('wasooli','expense','cash','booking_goods','booking_dispatch','booking_receipt')),submitted_by INTEGER NOT NULL,submitted_name TEXT NOT NULL,submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,status TEXT NOT NULL DEFAULT 'pending',request_key TEXT NOT NULL UNIQUE,request_hash TEXT NOT NULL,payload TEXT NOT NULL,amount INTEGER NOT NULL,approved_by INTEGER,approved_at TEXT,approved_payload TEXT,result_id INTEGER,result_json TEXT)");
+  if($version==='1'){
+   run('INSERT INTO munshi_submissions SELECT * FROM munshi_submissions_v1');
+   run('DROP TABLE munshi_submissions_v1');
+  }
+  run('CREATE INDEX IF NOT EXISTS idx_munshi_submissions_pending ON munshi_submissions(status,submitted_by,kind)');
+  run("CREATE TABLE IF NOT EXISTS approval_revisions(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,submission_id INTEGER NOT NULL,actor_id INTEGER NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,before_payload TEXT NOT NULL,after_payload TEXT NOT NULL)");
+  run("CREATE TABLE IF NOT EXISTS munshi_group_settlements(request_key TEXT PRIMARY KEY,request_hash TEXT NOT NULL,actor_id INTEGER NOT NULL,result_json TEXT NOT NULL)");
+  run("INSERT OR REPLACE INTO meta VALUES('munshi_approvals_version','3')");
+ });
+}
+function munshi_post_submission(string $kind,array $p,array $owner): array {
+ return match($kind){
+  'wasooli'=>wasooli_save($p,$owner,true),
+  'expense'=>operator_cash_expense($p,$owner,true),
+  'cash'=>operator_cash_manual_receipt($p,$owner,true),
+  'booking_goods'=>booking_write('booking_goods_save',$p,$owner,true),
+  'booking_dispatch'=>booking_write('booking_dispatch_save',$p,$owner,true),
+  'booking_receipt'=>booking_receive_driver_cash($p,$owner,true)
+ };
+}
+function munshi_submit(string $kind,array $p,array $user,bool $insideTransaction=false,?int $deliveryId=null): array {
+ if($user['role']!=='operations')fail('Only a Munshi can submit this entry.',403);
+ operator_cash_owner($user,$p);
+ unset($p['linked_delivery_id']);if($deliveryId!==null)$p['linked_delivery_id']=$deliveryId;
+ $key=text($p,'request_key',100,true);$hash=shipment_version([$kind,$p]);
+ $save=function()use($kind,$p,$user,$key,$hash){
+  $prior=one('SELECT * FROM munshi_submissions WHERE request_key=?',[$key]);
+  if($prior){
+   if((int)$prior['submitted_by']!==(int)$user['id']||!hash_equals($prior['request_hash'],$hash))throw new RuntimeException('This submission request was already used.',409);
+   if($prior['status']==='discarded')throw new RuntimeException('This entry was discarded. Submit a new entry.',409);
+   if($prior['status']==='approved')return [...json_decode($prior['result_json'],true),'pending'=>false,'status'=>'approved','replayed'=>true];
+   return ['id'=>$prior['id'],'pending'=>true,'amount'=>$prior['amount'],'status'=>'pending','replayed'=>true];
+  }
+  // Exercise the normal posting validations and roll back all provisional writes.
+  run('SAVEPOINT validate_submission');
+  try{$validated=munshi_post_submission($kind,$p,$user);}
+  finally{run('ROLLBACK TO validate_submission');run('RELEASE validate_submission');}
+  if(!empty($validated['replayed']))throw new RuntimeException('This entry has already been posted.',409);
+  $amount=(int)($validated['amount']??money($p,'amount'));
+  run('INSERT INTO munshi_submissions(kind,submitted_by,submitted_name,request_key,request_hash,payload,amount) VALUES(?,?,?,?,?,?,?)',[$kind,$user['id'],$user['username'],$key,$hash,json_encode($p,JSON_THROW_ON_ERROR),$amount]);
+  $id=(int)db()->lastInsertId();audit('submitted','munshi_submission',$id);
+  return ['id'=>$id,'pending'=>true,'amount'=>$amount];
+ };return $insideTransaction?$save():transaction($save);
+}
+function munshi_approval_rows(array $user,string $kind=''): array {
+ $args=[];$where="s.status='pending'";
+ if($user['role']!=='super_admin'){$where.=' AND s.submitted_by=?';$args[]=$user['id'];}
+ if($kind!==''){$where.=' AND s.kind=?';$args[]=$kind;}
+ $rows=query("SELECT s.id,s.kind,s.submitted_name,s.submitted_at,s.amount,s.payload,s.status,a.name customer FROM munshi_submissions s LEFT JOIN accounts a ON a.id=json_extract(s.payload,'$.account_id') WHERE $where ORDER BY s.id DESC",$args);
+ foreach($rows as &$row){
+  $p=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+  $row['dated']=$p['dated'];$row['title']=match($row['kind']){
+   'booking_goods'=>($p['bilty']??'').' · '.($p['receiver']??''),
+   'booking_dispatch'=>($p['truck']??'').' · '.($p['driver']??''),
+   'booking_receipt'=>'BD-'.($p['id']??''),
+   default=>$row['customer']??(($p['expense_type']??'')==='labour_advance'?'Labour advance · '.($p['labour_name']??''):($p['title']??''))
+  };
+  $row['version']=munshi_submission_version($row);unset($row['payload'],$row['status']);
+ }unset($row);
+ return $rows;
+}
+function munshi_approval_routes(string $action,string $method,array $p,array $user): void {
+ if($action==='munshi_pending'&&$method==='GET')response(['rows'=>munshi_approval_rows($user,(string)($_GET['kind']??''))]);
+ if($action==='approvals'&&$method==='GET'){
+  $rows=array_values(array_filter(munshi_approval_rows($user),fn($row)=>!in_array($row['kind'],['expense','cash'],true)));
+  foreach(['incoming'=>'incoming_submissions','delivery'=>'delivery_submissions','delivery_cash'=>'cash_collection_submissions'] as $kind=>$table){
+   foreach(query("SELECT * FROM $table WHERE status='pending'") as $row){
+    $payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+    $title=$payload['receiver']??$payload['truck']??'';
+    $amount=null;
+    if($kind==='delivery'||$kind==='delivery_cash'){
+     $amount=0;
+     foreach($payload['walkin_cash']['items']??$payload['items']??[] as $line){
+      $amount+=money($line,'bilty_received');
+      $amount+=array_key_exists('service_received',$line)?money($line,'service_received'):money($line,'loading_received')+money($line,'suzuki_received')+money($line,'legacy_service_received');
+     }
+     if($kind==='delivery_cash'){$delivery=one('SELECT d.reference,d.receiver FROM deliveries d JOIN cash_collection_submissions s ON s.delivery_id=d.id WHERE s.id=?',[$row['id']]);$title=($delivery['reference']??'').' · '.($delivery['receiver']??'');}
+    }
+    $rows[]=['id'=>$row['id'],'kind'=>$kind,'submitted_name'=>$row['submitted_name'],'submitted_at'=>$row['submitted_at'],'dated'=>$payload['dated']??'','title'=>$title,'amount'=>$amount,'version'=>match($kind){'incoming'=>shipment_version([$row['payload']]),'delivery'=>delivery_submission_version($row),'delivery_cash'=>cash_submission_version($row)}];
+   }
+  }
+  usort($rows,fn($a,$b)=>strcmp($b['submitted_at'],$a['submitted_at']));
+  response(['rows'=>$rows]);
+ }
+ if($action==='munshi_submission'&&$method==='GET'){
+  $row=one("SELECT * FROM munshi_submissions WHERE id=? AND status='pending'",[(int)($_GET['id']??0)]);if(!$row)fail('Submission is no longer pending.',404);
+  if($user['role']!=='super_admin'&&(int)$row['submitted_by']!==(int)$user['id'])fail('This submission is unavailable.',403);
+  $row['version']=munshi_submission_version($row);$row['payload']=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+  if($row['kind']==='wasooli')$row['customer_name']=one('SELECT name FROM accounts WHERE id=?',[$row['payload']['account_id']])['name']??$row['payload']['account_id'];
+  $row['cash_accounts']=query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id");
+  $row['expense_accounts']=query("SELECT id,name FROM accounts WHERE status='A' AND id LIKE '5-%' ORDER BY name");
+  if(str_starts_with($row['kind'],'booking_'))$row['stations']=query("SELECT id,name FROM stations WHERE status='A' ORDER BY name");
+  if($row['kind']==='booking_receipt')$row['dispatch']=one('SELECT d.* FROM '.booking_dispatch_balances_sql().' WHERE d.id=?',[(int)$row['payload']['id']]);
+  response($row);
+ }
+ if($action==='discard_munshi_submission'&&$method==='POST'){
+  transaction(function()use($p,$user){
+   $id=(int)($p['id']??0);
+   if(!one("SELECT id FROM munshi_submissions WHERE id=? AND status='pending'",[$id]))throw new RuntimeException('Submission is no longer pending.',409);
+   run("UPDATE munshi_submissions SET status='discarded',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=?",[$user['id'],$id]);audit('discarded','munshi_submission',$id);
+  });response(['ok'=>true]);
+ }
+ if(in_array($action,['update_pending_delivery','update_pending_cash'],true)&&$method==='POST'){
+  $result=transaction(function()use($action,$p,$user){
+   $cash=$action==='update_pending_cash';$table=$cash?'cash_collection_submissions':'delivery_submissions';$kind=$cash?'delivery_cash':'delivery';
+   $id=(int)($p['pending_id']??0);$row=one("SELECT * FROM $table WHERE id=? AND status='pending'",[$id]);
+   if(!$row)throw new RuntimeException('Submission is no longer pending.',409);
+   $version=$cash?cash_submission_version($row):delivery_submission_version($row);
+   if(!hash_equals($version,(string)($p['pending_version']??'')))throw new RuntimeException('Submission changed. Reopen it before editing.',409);
+   $original=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+   $allowed=$cash?['dated','cash_account_id','notes','items']:['dated','receiver','mobile','cnic','remarks','items','delivery_mode','walkin_cash'];
+   $values=array_replace($original,array_intersect_key($p,array_flip($allowed)));
+   run('SAVEPOINT validate_legacy_update');
+   try{
+    if($cash){
+     $invoice=delivery_cash_invoice((int)$row['delivery_id']);
+     $values['delivery_id']=(int)$row['delivery_id'];$values['version']=$invoice['version'];
+     $check=[...$values,'request_key'=>'validate-cash-'.bin2hex(random_bytes(16))];
+     record_delivery_cash($check,['username'=>$row['submitted_name']],true,$id);
+    }else create_delivery_entry([...$values,'pending_id'=>$id,'pending_version'=>$version],$user,true);
+   }finally{run('ROLLBACK TO validate_legacy_update');run('RELEASE validate_legacy_update');}
+   $json=record_approval_revision($kind,$id,$row['payload'],$values,$user);
+   run("UPDATE $table SET payload=? WHERE id=?",[$json,$id]);
+   return ['id'=>$id,'pending'=>true];
+  });response($result);
+ }
+ if($action==='update_munshi_submission'&&$method==='POST')response(munshi_update($p,$user));
+ if($action==='approve_munshi_submission'&&$method==='POST')response(munshi_approve($p,$user),201);
+ if($action==='munshi_settlement_preview'&&$method==='GET')response(munshi_settlement_preview((int)($_GET['operator_id']??0)));
+ if($action==='receive_munshi_cash'&&$method==='POST')response(munshi_receive_group($p,$user),201);
+}
+function record_approval_revision(string $kind,int $id,string $before,array $after,array $user): string {
+ $json=json_encode($after,JSON_THROW_ON_ERROR);
+ run('INSERT INTO approval_revisions(kind,submission_id,actor_id,before_payload,after_payload) VALUES(?,?,?,?,?)',[$kind,$id,$user['id'],$before,$json]);
+ audit('updated pending entry',$kind.'_submission',$id);
+ return $json;
+}
+function munshi_submission_version(array $row): string {
+ return shipment_version([$row['payload'],(int)$row['amount'],$row['status']]);
+}
+function munshi_approval_values(array $row,array $original,array $p,array $owner): array {
+   $allowed=match($row['kind']){
+    'wasooli'=>['delivery_received','delivery_discount','loading_received','loading_discount','suzuki_received','suzuki_discount','legacy_received','amount','discount','balance_version','confirm_credit'],
+    'booking_goods'=>['station_id','bilty','sender','sender_phone','receiver','receiver_phone','detail','qty','expense','freight','labour','godown','advance'],
+    'booking_dispatch'=>['truck','driver','driver_mobile','driver_cnic','challan','remarks','cash_received','review_version'],
+    'booking_receipt'=>['amount'],
+    default=>['title','amount','expense_type','labour_name','expense_account_id']
+   };
+   $allowed=array_merge($allowed,['dated','cash_account_id','notes']);
+   $values=array_replace($original,array_intersect_key($p,array_flip($allowed)));
+   $values['operator_id']=$owner['id'];$values['period_token']=operator_cash_token((int)$owner['id']);
+ return $values;
+}
+function munshi_update(array $p,array $user): array {
+ return transaction(function()use($p,$user){
+  $id=(int)($p['id']??0);$row=one("SELECT * FROM munshi_submissions WHERE id=? AND status='pending'",[$id]);
+  if(!$row)throw new RuntimeException('Submission is no longer pending.',409);
+  if(!hash_equals(munshi_submission_version($row),(string)($p['version']??'')))throw new RuntimeException('This submission changed. Reopen it before editing.',409);
+  $owner=one("SELECT * FROM users WHERE id=? AND role='operations'",[$row['submitted_by']]);if(!$owner)throw new RuntimeException('The submitting Munshi account is unavailable.',409);
+  $original=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+  $values=munshi_approval_values($row,$original,$p,$owner);
+  run('SAVEPOINT validate_updated_submission');
+  try{$validated=munshi_post_submission($row['kind'],$values,$owner);}
+  finally{run('ROLLBACK TO validate_updated_submission');run('RELEASE validate_updated_submission');}
+  $amount=(int)($validated['amount']??money($values,'amount'));
+  $json=record_approval_revision($row['kind'],$id,$row['payload'],$values,$user);
+  run('UPDATE munshi_submissions SET payload=?,amount=? WHERE id=?',[$json,$amount,$id]);
+  return ['id'=>$id,'pending'=>true,'amount'=>$amount];
+ });
+}
+function munshi_approve(array $p,array $user,bool $insideTransaction=false): array {
+ $save=function()use($p,$user){
+   $id=(int)($p['id']??0);$row=one('SELECT * FROM munshi_submissions WHERE id=?',[$id]);
+   if(!$row)throw new RuntimeException('Submission not found.',404);
+   if($row['status']==='approved'){
+    if((int)$row['approved_by']===(int)$user['id']&&hash_equals($row['approved_payload'],json_encode($p,JSON_THROW_ON_ERROR)))return [...json_decode($row['result_json'],true),'replayed'=>true];
+    throw new RuntimeException('Submission has already been approved.',409);
+   }
+   if($row['status']!=='pending')throw new RuntimeException('Submission is no longer pending.',409);
+   $owner=one("SELECT * FROM users WHERE id=? AND role='operations'",[$row['submitted_by']]);if(!$owner)throw new RuntimeException('The submitting Munshi account is unavailable.',409);
+   $original=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+   if(isset($p['version'])&&!hash_equals(munshi_submission_version($row),(string)$p['version']))throw new RuntimeException('This submission changed. Review the updated entry.',409);
+   $values=munshi_approval_values($row,$original,$p,$owner);
+   $result=munshi_post_submission($row['kind'],$values,$owner);
+   if($row['kind']==='expense'&&!empty($original['linked_delivery_id']))run('INSERT INTO delivery_expenses(delivery_id,operator_entry_id) VALUES(?,?)',[$original['linked_delivery_id'],$result['id']]);
+   run("UPDATE munshi_submissions SET status='approved',approved_by=?,approved_at=CURRENT_TIMESTAMP,approved_payload=?,result_id=?,result_json=? WHERE id=?",[$user['id'],json_encode($p,JSON_THROW_ON_ERROR),$result['id'],json_encode($result,JSON_THROW_ON_ERROR),$id]);
+   audit('approved','munshi_submission',$id);return $result;
+ };
+ return $insideTransaction?$save():transaction($save);
+}
+function munshi_settlement_preview(int $operator=0): array {
+ $rows=[];
+ foreach(query("SELECT id,username,full_name FROM users WHERE role='operations' ORDER BY id") as $owner){
+  $id=(int)$owner['id'];if($operator&&$operator!==$id)continue;
+  $period=operator_cash_open($id);$totals=operator_cash_totals($period);
+  $pending=query("SELECT id,kind,payload,amount,status FROM munshi_submissions WHERE submitted_by=? AND status='pending' ORDER BY id",[$id]);
+  $expenseRows=array_values(array_filter($pending,fn($r)=>in_array($r['kind'],['expense','cash'],true)));
+  if(!$totals['count']&&!$expenseRows)continue;
+  $balance=(int)$totals['balance'];
+  foreach($expenseRows as $row){
+   $payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
+   if(str_starts_with($payload['cash_account_id']??'','1-101-'))$balance+=($row['kind']==='cash'?1:-1)*(int)$row['amount'];
+  }
+  $blockers=count($pending)-count($expenseRows)+(int)one("SELECT COUNT(*) n FROM cash_collection_submissions WHERE submitted_by=? AND status='pending'",[$id])['n'];
+  $rows[]=['operator_id'=>$id,'name'=>$owner['full_name']?:$owner['username'],'balance'=>$balance,'pending_count'=>count($expenseRows),'pending_ids'=>array_column($expenseRows,'id'),'blocked'=>$blockers,'version'=>shipment_version([$period,$totals,$pending,$blockers])];
+ }
+ return ['rows'=>$rows,'version'=>shipment_version($rows),'received'=>array_sum(array_map(fn($r)=>max(0,$r['balance']),$rows)),'payable'=>array_sum(array_map(fn($r)=>max(0,-$r['balance']),$rows))];
+}
+function munshi_receive_group(array $p,array $user): array {
+ $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid settlement request key.');$hash=shipment_version($p);
+ return transaction(function()use($p,$user,$key,$hash){
+  $prior=one('SELECT * FROM munshi_group_settlements WHERE request_key=?',[$key]);
+  if($prior){
+   if((int)$prior['actor_id']!==(int)$user['id']||!hash_equals($prior['request_hash'],$hash))throw new RuntimeException('This settlement request was already used.',409);
+   return [...json_decode($prior['result_json'],true),'replayed'=>true];
+  }
+  $preview=munshi_settlement_preview((int)($p['operator_id']??0));
+  if(!hash_equals($preview['version'],(string)($p['version']??'')))throw new RuntimeException('Munshi balances changed. Review the updated amount before receiving cash.',409);
+  if(!$preview['rows'])throw new InvalidArgumentException('There are no Munshi balances to settle.');
+  foreach($preview['rows'] as $row)if($row['blocked'])throw new RuntimeException('Resolve pending Wasooli and booking or delivery cash entries for '.$row['name'].' before receiving cash.',409);
+  foreach($preview['rows'] as $row){
+   foreach($row['pending_ids'] as $id)munshi_approve(['id'=>$id],$user,true);
+   $period=operator_cash_open($row['operator_id']);$totals=operator_cash_totals($period);
+   if((int)$totals['balance']!==$row['balance'])throw new RuntimeException('The settlement amount changed. Review the balance again.',409);
+   if($period&&$totals['count'])operator_cash_clear(['request_key'=>'group-'.hash('sha256',$key.'-'.$row['operator_id']),'period_id'=>$period['id'],'version'=>operator_cash_version($period),'notes'=>text($p,'notes',1000)],$user,true);
+  }
+  $result=['received'=>$preview['received'],'payable'=>$preview['payable'],'settled'=>count($preview['rows'])];
+  run('INSERT INTO munshi_group_settlements VALUES(?,?,?,?)',[$key,$hash,$user['id'],json_encode($result,JSON_THROW_ON_ERROR)]);
+  return $result;
+ });
 }

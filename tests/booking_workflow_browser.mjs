@@ -25,6 +25,7 @@ try {
   await booking.locator('input[name=advance]').fill('25');
   await booking.getByRole('button',{name:'Save booking'}).click();
   await page.getByText('Bilty BROWSER-BK-1',{exact:true}).waitFor();
+  assert.equal(await page.locator('.booking-overview .booking-highlights > div').filter({has:page.getByText('Rent',{exact:true})}).locator('strong').innerText(),'Rs 1,000');
   await page.locator('#main').getByRole('button',{name:'Booking Delivery',exact:true}).click();
   await page.getByRole('button',{name:'Add vehicle',exact:true}).click();
   const dispatch = page.locator('#booking-dispatch-form');

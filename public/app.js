@@ -179,7 +179,7 @@ function canView(view) {
     backups: "backups.create",
     archive: "archive.view",
   };
-  if (["admin-expense", "loan-report"].includes(view)) return isSuper();
+  if (["admin-expense", "loan-report", "approvals"].includes(view)) return isSuper();
   if (["daily-expense", "daily-wasooli", "daily-labour-expense"].includes(view)) return isSuper() || isOperations();
   if (view === "temporary-customers") return can("incoming.view") || can("customers.view");
   if (view === "delivery-cash" || view === "pending-cash") return isSuper() || (isOperations() && can('deliveries.create'));
@@ -319,6 +319,7 @@ function navigationHub() {
     "financial-reports":
       "Explore account activity, balances and accounting reports.",
     "temporary-customers": "Review temporary customers and their incoming goods.",
+    "approvals": "Review and correct pending Munshi entries before approving.",
     "admin-expense": "Review expenses recorded by the super admin.",
     "daily-expense": "Delivery collections, expenses and munshi receivables until cleared.",
     "daily-wasooli": "Find customers and record market collections.",
@@ -349,7 +350,7 @@ function navigationHub() {
       "finance",
       "Accounts & reporting",
       "Your accounting tools, together.",
-      ["admin-expense", "daily-expense", "daily-wasooli", "daily-labour-expense", "accounts", "reports", "financial-reports"],
+      ["approvals", "admin-expense", "daily-expense", "daily-wasooli", "daily-labour-expense", "accounts", "reports", "financial-reports"],
     ],
     [
       "workspace",
@@ -457,6 +458,7 @@ const navs = [
   ["customers", "users", "Customers"],
   ["customer-goods-ledger", "report", "Customer ledger"],
   ["temporary-customers", "users", "Temporary customers"],
+  ["approvals", "check", "Approvals"],
   ["admin-expense", "wallet", "Admin expense"],
   ["daily-expense", "wallet", "Munshi expense"],
   ["daily-wasooli", "wallet", "Wasooli"],
@@ -538,7 +540,7 @@ function sidebarNavigation() {
     const links=views.map(link).join('')+extra;if(!links)return '';
     return `<details class="nav-group" id="${id}"><summary class="nav-link nav-group-toggle">${icon(ic)}<span>${label}</span><span class="nav-group-arrow">${icon('chevron')}</span></summary><div class="nav-submenu">${links}</div></details>`;
   };
-  return '<div class="nav-label">OPERATIONS</div>'+['navigation','overview'].map(link).join('')+
+  return '<div class="nav-label">OPERATIONS</div>'+['navigation','overview','approvals'].map(link).join('')+
     group('nav-incoming','Incoming goods','incoming',['incoming','pending-incoming'])+
     link('deliveries')+
     group('nav-booking','Bookings','booking',['booking','booking-delivery','booking-ledger'])+group('nav-customers','Customers','users',['customers','customer-goods-ledger','temporary-customers'])+
@@ -713,6 +715,9 @@ async function render() {
       case "daily-expense":
         if (dailyTab === "admin") dailyTab = "ledger";
         html = await dailyExpensePage();
+        break;
+      case "approvals":
+        html = await approvalsPage();
         break;
       case "daily-wasooli":
         html = await wasooliPage();
@@ -926,7 +931,7 @@ async function bookingPage() {
   return head(isLedger?'Booking Ledger':isDispatch?'Booking Delivery':'Bookings',isLedger?'Review driver balances and record payments.':'Book goods by destination and settle selected bilties with the driver.',
     can('booking.create') ? btn('New booking','booking-add',isGoods,'plus')+' '+btn('Add vehicle','booking-dispatch-add',!isGoods,'truck') : '') +
     `<div class="buttons booking-tabs">${bookingTabButton('goods','Booked goods')}${bookingTabButton('dispatches','Booking Delivery')}${bookingTabButton('ledger','Booking Ledger')}${bookingTabButton('original','Previous bookings')}</div>
-    ${isGoods ? `<div class="buttons booking-status-tabs">${[['all','All'],['awaiting','Awaiting dispatch'],['dispatched','Dispatched']].map(([key,label])=>`<button type="button" class="btn ${bookingGoodsStatus===key?'primary':''}" data-action="booking-goods-status" data-id="${key}" aria-pressed="${bookingGoodsStatus===key}">${label} · ${num(workspace.counts[key==='all'?'total':key])}</button>`).join('')}</div>${bookingStationOverview(workspace.station_totals)}` : ''}
+    ${isGoods ? `<div class="buttons booking-status-tabs">${[['awaiting','Awaiting dispatch'],['dispatched','Dispatched'],['all','All']].map(([key,label])=>`<button type="button" class="btn ${bookingGoodsStatus===key?'primary':''}" data-action="booking-goods-status" data-id="${key}" aria-pressed="${bookingGoodsStatus===key}">${label} · ${num(workspace.counts[key==='all'?'total':key])}</button>`).join('')}</div>${bookingStationOverview(workspace.station_totals)}` : ''}
     ${isDispatch ? bookingDeliveryOverview(result) : ''}
     ${isLedger ? bookingSettlementMetrics([['Driver amount due',result.summary.amount],['Received',result.summary.collected],['Outstanding',result.summary.outstanding]]) : ''}
     <section class="panel booking-list">
@@ -954,6 +959,7 @@ function bookingPreviewTotals(rows) {
 function bookingHighlights(t, count) {
   return `<div class="booking-highlights">
     <div><span>Bilties / quantity</span><strong>${(count==null?'—':num(count))} / ${num(t.qty)}</strong></div>
+    <div><span>Rent</span><strong>${cash(t.freight)}</strong></div>
     <div><span>Total goods charges</span><strong>${cash(t.total)}</strong></div>
     <div><span>Driver total</span><strong>${cash(t.driver_total)}</strong><small>Freight less commission and kharcha</small></div>
     <div><span>Our total</span><strong>${cash(t.our_total)}</strong><small>Commission, labour and godown</small></div>
@@ -1792,24 +1798,32 @@ function restoreBackupForm(id) {
 async function pendingDeliveries() {
   const data=await api('pending_deliveries',null,{page:state.page});listData=data;
   return head('Pending delivery goods',isSuper()?'Review, correct and approve submitted deliveries.':'Your submitted deliveries appear here until the super admin approves them.',btn('Refresh','refresh',false,'refresh'))+
-    `<section class="panel"><div class="table-scroll"><table><thead><tr><th>Submission</th><th>Submitted by</th><th>Date</th><th>Receiver</th><th>Bilties</th><th>Cash recorded</th><th></th></tr></thead><tbody>${data.rows.map(row=>`<tr><td>PENDING-DL-${row.id}<small>${esc(row.submitted_at)}</small></td><td>${esc(row.submitted_name)}</td><td>${fmtdate(row.dated)}</td><td>${esc(row.receiver)}</td><td>${num(row.item_count)}</td><td>${cash(row.cash)}</td><td>${isSuper()?`<button class="btn primary" data-action="review-pending-delivery" data-id="${row.id}">Review & approve</button> <button class="btn" data-action="discard-pending-delivery" data-id="${row.id}">Discard entry</button>`:tag('Awaiting approval','orange')}</td></tr>`).join('')}</tbody></table></div>${data.rows.length?'':empty('No delivery goods awaiting approval.')}${pagination(data)}</section>`;
+    `<section class="panel"><div class="table-scroll"><table><thead><tr><th>Submission</th><th>Submitted by</th><th>Date</th><th>Receiver</th><th>Bilties</th><th>Cash recorded</th><th></th></tr></thead><tbody>${data.rows.map(row=>`<tr><td>PENDING-DL-${row.id}<small>${esc(row.submitted_at)}</small></td><td>${esc(row.submitted_name)}</td><td>${fmtdate(row.dated)}</td><td>${esc(row.receiver)}</td><td>${num(row.item_count)}</td><td>${cash(row.cash)}</td><td>${isSuper()?`<button class="btn primary" data-action="review-pending-delivery" data-id="${row.id}">Review & update</button> <button class="btn" data-action="discard-pending-delivery" data-id="${row.id}">Discard entry</button>`:tag('Awaiting approval','orange')}</td></tr>`).join('')}</tbody></table></div>${data.rows.length?'':empty('No delivery goods awaiting approval.')}${pagination(data)}</section>`;
 }
 async function reviewPendingDelivery(id) {
   const submission=await api('delivery_submission',null,{id});
-  const values={...submission.payload};delete values.items;selected.clear();
-  for(const row of submission.items){selected.set(row.id,row);const proposed=submission.payload.items.find(line=>line.id===row.id);for(const key of ['loading','suzuki','discount','bilty_received','service_received'])values[key+'_'+row.id]=proposed[key];}
-  recordDelivery(values,{pending_id:submission.id,pending_version:submission.version,reference:'PENDING-DL-'+submission.id});
+  const p=submission.payload, proposed=new Map(p.items.map(row=>[Number(row.id),row]));
+  const proposedCash=new Map((p.walkin_cash?.items||p.items).map(row=>[Number(row.id),row]));
+  const hasCash=!!p.walkin_cash||[...proposedCash.values()].some(row=>Number(row.bilty_received||0)||Number(row.service_received||0));
+  const cashAccounts=lookups.cash_accounts||[];
+  const moneyField=(name,label,value)=>field(name,label,value,'number','min="0" step="0.01" inputmode="decimal"');
+  modal('Review delivery goods · PENDING-DL-'+submission.id,submission.submitted_name,
+    `<form id="pending-delivery-review-form"><div class="form-grid">${field('dated','Delivery date',p.dated,'date','required max="'+today()+'"')}${field('receiver','Receiver name',p.receiver,'text','required maxlength="100"')}${field('mobile','Mobile',p.mobile||'')}${field('cnic','CNIC',p.cnic||'')}${field('remarks','Remarks',p.remarks||'','text','maxlength="500"',true)}${hasCash?selectField('cash_account_id','Cash / bank account',cashAccounts.map(a=>[a.id,a.name]),p.walkin_cash?.cash_account_id||p.cash_account_id||cashAccounts[0]?.id,true):''}</div>
+    ${submission.items.map(row=>{const line=proposed.get(Number(row.id)),payment=proposedCash.get(Number(row.id))||{};return `<section class="bilty-card"><h3>Bilty ${esc(row.bilty)}</h3><p>${esc(row.customer||'—')} · ${esc(row.station||'—')} · ${cash(row.total)}</p><div class="form-grid">${moneyField('loading_'+row.id,'Loading (Rs)',line.loading??amount(row.loading))}${moneyField('suzuki_'+row.id,'Suzuki (Rs)',line.suzuki??amount(row.suzuki))}${moneyField('discount_'+row.id,'Discount (Rs)',line.discount||'0')}${hasCash?moneyField('bilty_received_'+row.id,'Bilty received (Rs)',payment.bilty_received||'0')+moneyField('service_received_'+row.id,'Service received (Rs)',payment.service_received||'0'):''}</div></section>`;}).join('')}
+    <div id="form-error" class="error" hidden></div><div class="form-actions">${btn('Cancel','close-modal')}<button class="btn primary" type="submit">Update entry</button></div></form>`);
+  $('#pending-delivery-review-form').submission={...submission,hasCash,requestKey:crypto.randomUUID()};
 }
+
 async function pendingIncoming() {
   const data = await api("pending_incoming", null, { page: state.page });
   listData = data;
-  return head("Pending incoming goods", isSuper() ? "Review, correct and approve submitted arrivals." : "Your submitted entries appear here until the super admin approves them.") + `<section class="panel"><div class="table-scroll"><table><thead><tr><th>Submission</th><th>Submitted by</th><th>Arrival / station</th><th>Truck</th><th>Bilties</th><th></th></tr></thead><tbody>${data.rows.map(row=>`<tr><td>PENDING-${row.id}<small>${esc(row.submitted_at)}</small></td><td>${esc(row.submitted_name)}</td><td>${fmtdate(row.dated)}<small>${esc(row.station)}</small></td><td>${esc(row.truck)}</td><td>${num(row.item_count)}</td><td>${isSuper() ? `<button class="btn primary" data-action="review-incoming" data-id="${row.id}">Review & approve</button> <button class="btn" data-action="discard-incoming" data-id="${row.id}">Discard entry</button>` : tag("Awaiting approval", "orange")}</td></tr>`).join("")}</tbody></table></div>${!data.rows.length ? empty("No incoming goods awaiting approval.") : ""}${pagination(data)}</section>`;
+  return head("Pending incoming goods", isSuper() ? "Review, correct and approve submitted arrivals." : "Your submitted entries appear here until the super admin approves them.") + `<section class="panel"><div class="table-scroll"><table><thead><tr><th>Submission</th><th>Submitted by</th><th>Arrival / station</th><th>Truck</th><th>Bilties</th><th></th></tr></thead><tbody>${data.rows.map(row=>`<tr><td>PENDING-${row.id}<small>${esc(row.submitted_at)}</small></td><td>${esc(row.submitted_name)}</td><td>${fmtdate(row.dated)}<small>${esc(row.station)}</small></td><td>${esc(row.truck)}</td><td>${num(row.item_count)}</td><td>${isSuper() ? `<button class="btn primary" data-action="review-incoming" data-id="${row.id}">Review & update</button> <button class="btn" data-action="discard-incoming" data-id="${row.id}">Discard entry</button>` : tag("Awaiting approval", "orange")}</td></tr>`).join("")}</tbody></table></div>${!data.rows.length ? empty("No incoming goods awaiting approval.") : ""}${pagination(data)}</section>`;
 }
 async function reviewIncoming(id) {
   if (!isSuper()) throw Error("Only the super admin can approve incoming goods.");
   const submission = await api("incoming_submission", null, {id});
   const payload = submission.payload;
-  currentForm = {pendingId: submission.id, submittedName: submission.submitted_name, kind: "incoming", step: 0, header: {...payload}, items: payload.items.map(row=>({...blankItem(),...row}))};
+  currentForm = {pendingId: submission.id, pendingVersion:submission.version, submittedName: submission.submitted_name, kind: "incoming", step: 0, header: {...payload}, items: payload.items.map(row=>({...blankItem(),...row}))};
   delete currentForm.header.items;
   shipmentForm();
 }
@@ -2023,11 +2037,11 @@ function shipmentForm() {
     booking = f.kind === "booking";
   $("#main").innerHTML =
     head(
-      f.pendingId ? "Approve incoming goods" : f.id ? "Edit " + (booking ? "booking" : "incoming goods") : booking ? "New booking" : "Record incoming goods",
+      f.pendingId ? "Update incoming goods" : f.id ? "Edit " + (booking ? "booking" : "incoming goods") : booking ? "New booking" : "Record incoming goods",
       "A few clear steps. One place for all the details.",
       btn("Cancel", "cancel-shipment"),
     ) +
-    `${f.pendingId ? `<div class="note-box warning" style="margin-bottom:20px">Submitted by ${esc(f.submittedName)}. Review and correct all details before approving. This entry is not yet in the main system.</div>` : ""}${isOperations() && !booking ? `<div class="note-box" style="margin-bottom:20px">Review and submit for super admin approval. The arrival will enter the main system after approval.</div>` : ""}${f.id ? `<div class="note-box warning" style="margin-bottom:20px">Editing ${esc(h.reference)}. Changes are recorded in the revision history. Bilties stay linked to their deliveries. Customer corrections move their linked balances and preserve recorded payments.</div>` : ""}<div class="steps">${["Shipment details", "Add bilties", isOperations() && !booking ? "Review & submit" : "Review & save"].map((s, i) => `${i ? '<span class="step-line"></span>' : ""}<div class="step ${f.step >= i ? "active" : ""}"><span>${f.step > i ? "✓" : i + 1}</span>${s}</div>`).join("")}</div><form id="shipment-form"><div class="form-layout${f.id && !booking ? " shipment-edit-layout" : ""}"><section class="panel"><div class="panel-head"><div><h2>${["Where are the goods coming from?", "Add the goods in this shipment", "Everything look right?"][f.step]}</h2><p>${["Enter the date, station and transport details.", "All bilties in one list. Add a bilty, or select a row to edit it.", "Review the details below before saving."][f.step]}</p></div></div><div class="panel-body">${f.step > 0 ? shipmentAmountWarnings() : ""}${
+    `${f.pendingId ? `<div class="note-box warning" style="margin-bottom:20px">Submitted by ${esc(f.submittedName)}. Review and update the details before approving from the Approvals page.</div>` : ""}${isOperations() && !booking ? `<div class="note-box" style="margin-bottom:20px">Review and submit for super admin approval. The arrival will enter the main system after approval.</div>` : ""}${f.id ? `<div class="note-box warning" style="margin-bottom:20px">Editing ${esc(h.reference)}. Changes are recorded in the revision history. Bilties stay linked to their deliveries. Customer corrections move their linked balances and preserve recorded payments.</div>` : ""}<div class="steps">${["Shipment details", "Add bilties", isOperations() && !booking ? "Review & submit" : "Review & save"].map((s, i) => `${i ? '<span class="step-line"></span>' : ""}<div class="step ${f.step >= i ? "active" : ""}"><span>${f.step > i ? "✓" : i + 1}</span>${s}</div>`).join("")}</div><form id="shipment-form"><div class="form-layout${f.id && !booking ? " shipment-edit-layout" : ""}"><section class="panel"><div class="panel-head"><div><h2>${["Where are the goods coming from?", "Add the goods in this shipment", "Everything look right?"][f.step]}</h2><p>${["Enter the date, station and transport details.", "All bilties in one list. Add a bilty, or select a row to edit it.", "Review the details below before saving."][f.step]}</p></div></div><div class="panel-body">${f.step > 0 ? shipmentAmountWarnings() : ""}${
       f.step === 0
         ? `<div class="form-grid">${field("dated", 'Date <span class="required">*</span>', h.dated, "date", "required")}${selectField("station_id", booking ? "Destination station *" : "Origin station *", stationOptions(), h.station_id, true)}${field("truck", 'Truck number <span class="required">*</span>', h.truck, "text", 'required placeholder="e.g. ABC-123" maxlength="30"')}${field("challan", "Challan number", h.challan)}${field("driver", "Driver name", h.driver)}${field("driver_mobile", "Driver mobile", h.driver_mobile, "tel")}${field("driver_cnic", "Driver CNIC", h.driver_cnic)}${field("truck_amount", booking ? "Truck rent / amount (Rs)" : "Truck delivery / amount (Rs)", h.truck_amount, "number", 'min="0" step="0.01"')}${!booking ? field("labour_bonus", "Labour Bonus (Rs)", h.labour_bonus || "0", "number", 'min="0" step="0.01"') + field("munshi_bonus", "Munshi Bonus (Rs)", h.munshi_bonus || "0", "number", 'min="0" step="0.01"') : ""}${booking ? field("commission", "Commission amount (Rs)", h.commission, "number", 'min="0" step="0.01"') : ""}${field("remarks", "Remarks", h.remarks, "text", 'maxlength="500"', true)}</div>`
         : f.step === 1
@@ -2048,7 +2062,7 @@ function shipmentForm() {
             shipmentBreakdown(f.items, f.kind, h, true) +
             shipmentDetailTable(f.items, f.kind, true) + (!booking ? goodsAnalyticsSection(f.items) : "") +
             `<div class="note-box" style="margin-top:20px">${isOperations() && !booking ? "Submitting sends this entry to Pending incoming goods. It will appear in goods and delivery searches only after super admin approval." : "Saving records the shipment and its bilties. It does not automatically post an accounting voucher."}</div>`
-    }<div id="form-error" class="error" hidden></div></div></section><aside><section class="panel sticky"><div class="panel-head"><h2>Shipment summary</h2>${icon("box")}</div><div class="panel-body"><div class="summary-row"><span>Type</span><strong>${booking ? "Booking" : "Incoming"}</strong></div><div class="summary-row"><span>Bilties</span><strong id="sum-bilties">${f.items.length}</strong></div><div class="summary-row"><span>Quantity</span><strong id="sum-qty">${num(f.items.reduce((s, i) => s + Number(i.qty || 0), 0))}</strong></div><div class="summary-row"><span>Advance recorded</span><strong id="sum-advance">${cash(f.items.reduce((s, i) => s + Math.round(Number(i.advance || 0) * 100), 0))}</strong></div><div class="summary-total"><span>${booking ? "Bilty totals" : "Truck delivery / amount"}</span><b id="sum-total">${shipmentSidebarTotal(f)}</b></div>${!booking ? `<div class="summary-row"><span>Truck rent balance</span><strong id="sum-truck-balance">${shipmentTruckBalance(f)}</strong></div>` : ""}<p class="note" style="margin-top:22px">${booking ? "Bilty total = rent + loading + bilty amount + local charges. Truck rent and commission remain separate." : "Truck delivery amount entered in shipment details. Bilty and godown charges are not included."}</p></div></section></aside></div><div class="form-actions">${f.step ? btn("Back", "shipment-back") : btn("Cancel", "cancel-shipment")}<button class="btn primary" type="submit">${f.step === 2 ? (f.pendingId ? "Approve & save incoming goods" : isOperations() && !booking ? "Submit for approval" : "Save " + (booking ? "booking" : "incoming goods")) : "Continue"} ${icon(f.step === 2 ? "check" : "arrow")}</button></div></form>`;
+    }<div id="form-error" class="error" hidden></div></div></section><aside><section class="panel sticky"><div class="panel-head"><h2>Shipment summary</h2>${icon("box")}</div><div class="panel-body"><div class="summary-row"><span>Type</span><strong>${booking ? "Booking" : "Incoming"}</strong></div><div class="summary-row"><span>Bilties</span><strong id="sum-bilties">${f.items.length}</strong></div><div class="summary-row"><span>Quantity</span><strong id="sum-qty">${num(f.items.reduce((s, i) => s + Number(i.qty || 0), 0))}</strong></div><div class="summary-row"><span>Advance recorded</span><strong id="sum-advance">${cash(f.items.reduce((s, i) => s + Math.round(Number(i.advance || 0) * 100), 0))}</strong></div><div class="summary-total"><span>${booking ? "Bilty totals" : "Truck delivery / amount"}</span><b id="sum-total">${shipmentSidebarTotal(f)}</b></div>${!booking ? `<div class="summary-row"><span>Truck rent balance</span><strong id="sum-truck-balance">${shipmentTruckBalance(f)}</strong></div>` : ""}<p class="note" style="margin-top:22px">${booking ? "Bilty total = rent + loading + bilty amount + local charges. Truck rent and commission remain separate." : "Truck delivery amount entered in shipment details. Bilty and godown charges are not included."}</p></div></section></aside></div><div class="form-actions">${f.step ? btn("Back", "shipment-back") : btn("Cancel", "cancel-shipment")}<button class="btn primary" type="submit">${f.step === 2 ? (f.pendingId ? "Update entry" : isOperations() && !booking ? "Submit for approval" : "Save " + (booking ? "booking" : "incoming goods")) : "Continue"} ${icon(f.step === 2 ? "check" : "arrow")}</button></div></form>`;
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function draftBiltyList() {
@@ -3711,6 +3725,13 @@ async function action(name, el) {
     case "bilty":
       showBilty(el.dataset.id);
       break;
+    case "review-munshi-submission":
+      await reviewMunshiSubmission(el.dataset.id);
+      break;
+    case "discard-munshi-submission":
+      if(!confirm(APG.t("Discard this pending entry?")))break;
+      await api("discard_munshi_submission",{id:Number(el.dataset.id)});await render();toast("Pending entry discarded.");
+      break;
     case "review-pending-delivery":
       await reviewPendingDelivery(el.dataset.id);
       break;
@@ -3997,6 +4018,17 @@ async function submitForm(form, submitter) {
     throw Error("Wait for your photo preview to finish loading.");
   let data = Object.fromEntries(new FormData(form));
   switch (form.getAttribute("id")) {
+    case "pending-delivery-review-form": {
+      const review=form.submission,p=review.payload;
+      const items=review.items.map(row=>({id:row.id,loading:data['loading_'+row.id],suzuki:data['suzuki_'+row.id],discount:data['discount_'+row.id],bilty_received:'0',service_received:'0'}));
+      const payload={...p,dated:data.dated,receiver:data.receiver,mobile:data.mobile,cnic:data.cnic,remarks:data.remarks,items,pending_id:review.id,pending_version:review.version};
+      if(review.hasCash){
+        payload.delivery_mode='walkin';
+        payload.walkin_cash={request_key:review.requestKey,cash_account_id:data.cash_account_id,notes:p.walkin_cash?.notes||p.notes||'',items:review.items.map(row=>({id:row.id,bilty_received:data['bilty_received_'+row.id],service_received:data['service_received_'+row.id]}))};
+      }
+      await api('update_pending_delivery',payload);modalSnapshot=null;closeModal();await render();toast('Entry updated.');
+      break;
+    }
     case "booking-filter":
       bookingStation = data.station_id ?? bookingStation;
       bookingSearch = data.search ?? bookingSearch;
@@ -4007,22 +4039,24 @@ async function submitForm(form, submitter) {
       state.page = 0;
       await render();
       break;
-    case "booking-add-form":
-      await api('booking_goods_save',{...data,request_key:form.bookingKey});
+    case "booking-add-form": {
+      const result=await api('booking_goods_save',{...data,request_key:form.bookingKey});
       bookingTab='goods';bookingGoodsStatus='awaiting';bookingStation='';bookingSearch='';state.page=0;
-      closeModal();await navigate('booking');toast('Booking saved.');
+      closeModal();await navigate('booking');toast(result.pending?'Booking submitted for approval.':'Booking saved.');
       break;
-    case "booking-receive-form":
-      await api('booking_driver_receive',{...data,request_key:form.bookingKey});
-      closeModal();await render();toast('Driver payment saved to Cash Book.');
+    }
+    case "booking-receive-form": {
+      const result=await api('booking_driver_receive',{...data,request_key:form.bookingKey});
+      closeModal();await render();toast(result.pending?'Driver payment submitted for approval.':'Driver payment saved to Cash Book.');
       break;
+    }
     case "booking-dispatch-form": {
       const items=new FormData(form).getAll('items');
       const payload={...data,items};
       if(form.bookingReview){
-        await api('booking_dispatch_save',{...payload,review_version:form.bookingReview,request_key:form.bookingKey});
+        const result=await api('booking_dispatch_save',{...payload,review_version:form.bookingReview,request_key:form.bookingKey});
         bookingTab='dispatches';bookingStation='';state.page=0;
-        closeModal();await navigate('booking-delivery');toast('Booking delivery settled.');
+        closeModal();await navigate('booking-delivery');toast(result.pending?'Booking delivery submitted for approval.':'Booking delivery settled.');
       }else{
         const review=await api('booking_review',payload);
         if(JSON.stringify(new FormData(form).getAll('items'))!==JSON.stringify(items)||form.elements.station_id.value!==data.station_id||['dated','driver','driver_mobile','driver_cnic'].some(name=>form.elements[name].value!==data[name]))return;
@@ -4166,11 +4200,13 @@ async function submitForm(form, submitter) {
           id: currentForm.id,
           version: currentForm.version,
           pending_id: currentForm.pendingId,
+          ...(currentForm.pendingId?{update_pending:true,pending_version:currentForm.pendingVersion}:{}),
           kind: currentForm.kind,
           items: currentForm.items,
         });
-        let kind = currentForm.kind;
+        let kind = currentForm.kind,updated=!!currentForm.pendingId;
         currentForm = null;
+        if(updated){await navigate(state.view==='approvals'?'approvals':'pending-incoming');toast('Entry updated.');break;}
         if(r.pending){await navigate("pending-incoming");toast(r.reference + " submitted for approval.");break;}
         await navigate(kind);
         toast(r.reference + " saved." + (r.warnings?.length ? " Warning: " + r.warnings.join(" ") : ""));
@@ -4215,9 +4251,9 @@ async function submitForm(form, submitter) {
       const invoice=cashReceivingInvoice,items=invoice.lines.map(line=>({id:line.delivery_item_id,bilty_received:data['bilty_received_'+line.delivery_item_id],service_received:data['service_received_'+line.delivery_item_id]}));
       const total=items.reduce((sum,line)=>sum+Number(line.bilty_received||0)+Number(line.service_received||0),0);
       if(!total&&!confirm(APG.t('No cash entered. Leave the full unpaid amount on the customer account?')))break;
-      const result=await api(cashReview?'approve_cash_collection':'receive_delivery_cash',{delivery_id:invoice.header.id,version:invoice.version,request_key:cashReceivingKey,...(cashReview?{pending_id:cashReview.id,pending_version:cashReview.version}:{}),dated:data.dated,cash_account_id:data.cash_account_id,notes:data.notes,items});
+      const result=await api(cashReview?'update_pending_cash':'receive_delivery_cash',{delivery_id:invoice.header.id,version:invoice.version,request_key:cashReceivingKey,...(cashReview?{pending_id:cashReview.id,pending_version:cashReview.version}:{}),dated:data.dated,cash_account_id:data.cash_account_id,notes:data.notes,items});
       cashReview=null;closeModal();
-      if(result.pending){await navigate('pending-cash');toast('Cash collection recorded.');break;}
+      if(result.pending){await navigate('approvals');toast('Entry updated.');break;}
       await navigate('delivery-cash');toast('Delivery cash recorded. Customer balances updated.');await receiveDeliveryCash(invoice.header.id);
       break;
     }
@@ -4915,7 +4951,7 @@ async function deliveryCashPage(){
 async function receiveDeliveryCash(id,review=null){
  const invoice=await api('delivery_cash_invoice',null,{id});if(invoice.pending_cash&&!review){if(isSuper()||invoice.pending_cash.submitted_name===session.user)return reviewPendingCash(invoice.pending_cash.id);toast('A cash collection is already awaiting approval for this delivery.');return;}if(!review&&paidWalkin(invoice))return showDeliveryCashDetails(id,invoice);cashReview=review;cashReceivingInvoice=invoice;cashReceivingKey=crypto.randomUUID();
  const accounts=invoice.cash_accounts||lookups.accounts.filter(row=>row.status==='A'&&(/^1-(101|106)-/.test(row.id))),defaultAccount=accounts.find(row=>row.id.startsWith('1-101-'))?.id||accounts[0]?.id||'';
- modal((invoice.header.delivery_mode==='walkin'?'Walk-in delivery · ':'')+(review?'Pending cash collection · ':'Delivery Cash Receiving · ')+esc(invoice.header.reference),esc(invoice.header.receiver),`${review?`<div class="note-box">Submitted by: ${esc(review.submitted_name)}. Pending approval; these amounts are not posted yet.</div>`:''}<div class="delivery-total-banner">${deliveryFacts([['Amount due',cash(invoice.due)],['Cash received',cash(invoice.received)],['Customer balance',cash(invoice.outstanding)],['Customer credit',cash(invoice.credit)]])}</div><form id="delivery-cash-form"><div class="form-grid">${field('dated','Received date',today(),'date','required')}${selectField('cash_account_id','Cash / bank account',accounts.map(row=>[row.id,row.name]),defaultAccount)}${field('notes','Notes','','text','maxlength="500"',true)}</div>${invoice.lines.map(line=>`<section class="bilty-card"><h3>Bilty ${esc(line.bilty)}</h3><p><strong>${esc(line.customer)}</strong> · ${esc(line.account_id)}</p><p>Party to: ${esc(line.party_to||'—')}</p>${deliveryFacts([['Bilty charges',cash(line.bilty_amount)],['Godown charges',cash(line.godown)],['Bilty + godown total',cash(Number(line.bilty_amount)+Number(line.godown))],['Advance',cash(line.advance)],['Discount',cash(line.discount)],['Loading',cash(line.loading)],['Suzuki',cash(line.suzuki)],['Amount due',cash(Number(line.bilty_due)+Number(line.service_due))],['Cash received',cash(line.bilty_received+line.service_received)],['Customer balance',cash(Math.max(0,line.balance))],['Customer credit',cash(Math.max(0,-line.balance))]])}<div class="buttons"><button type="button" class="btn" data-action="cash-pay-full" data-id="${line.delivery_item_id}">Paid in full</button><button type="button" class="btn" data-action="cash-pay-none" data-id="${line.delivery_item_id}">No payment</button></div><div class="form-grid">${field('bilty_received_'+line.delivery_item_id,'Bilty cash received (Rs)','0','number','min="0" step="0.01"')}${field('service_received_'+line.delivery_item_id,'Loading / Suzuki received (Rs)','0','number','min="0" step="0.01"')}</div><div data-cash-line-feedback="${line.delivery_item_id}" class="delivery-line-totals" aria-live="polite"></div></section>`).join('')}<div id="cash-collect-summary" class="shipment-breakdown" aria-live="polite"></div><section id="cash-prior-balances" class="customer-prior-balances" data-customer-balance-context data-context="cash" data-exclude="${invoice.header.id}" hidden></section><div class="note-box">Any amount not collected stays on the selected bilty customer’s account. You can collect it later here. Amounts above the balance create customer credit.</div><div id="form-error" class="error" hidden></div><div class="form-actions">${btn('Close','close-modal')}<button class="btn primary" type="submit">${review?'Approve cash collection':'Record cash / leave balance on account'}</button></div></form><hr><h3>Collection history</h3>${invoice.receipts.map(receipt=>`<div class="summary-row"><span>${fmtdate(receipt.dated)} · ${esc(receipt.created_by)}<small>${esc(receipt.cash_account||'Customer account')} · ${esc(receipt.notes)}</small></span><strong>${cash(receipt.amount)}</strong></div>`).join('')||'<p class="note">No cash recorded yet.</p>'}`);
+ modal((invoice.header.delivery_mode==='walkin'?'Walk-in delivery · ':'')+(review?'Pending cash collection · ':'Delivery Cash Receiving · ')+esc(invoice.header.reference),esc(invoice.header.receiver),`${review?`<div class="note-box">Submitted by: ${esc(review.submitted_name)}. Pending approval; these amounts are not posted yet.</div>`:''}<div class="delivery-total-banner">${deliveryFacts([['Amount due',cash(invoice.due)],['Cash received',cash(invoice.received)],['Customer balance',cash(invoice.outstanding)],['Customer credit',cash(invoice.credit)]])}</div><form id="delivery-cash-form"><div class="form-grid">${field('dated','Received date',today(),'date','required')}${selectField('cash_account_id','Cash / bank account',accounts.map(row=>[row.id,row.name]),defaultAccount)}${field('notes','Notes','','text','maxlength="500"',true)}</div>${invoice.lines.map(line=>`<section class="bilty-card"><h3>Bilty ${esc(line.bilty)}</h3><p><strong>${esc(line.customer)}</strong> · ${esc(line.account_id)}</p><p>Party to: ${esc(line.party_to||'—')}</p>${deliveryFacts([['Bilty charges',cash(line.bilty_amount)],['Godown charges',cash(line.godown)],['Bilty + godown total',cash(Number(line.bilty_amount)+Number(line.godown))],['Advance',cash(line.advance)],['Discount',cash(line.discount)],['Loading',cash(line.loading)],['Suzuki',cash(line.suzuki)],['Amount due',cash(Number(line.bilty_due)+Number(line.service_due))],['Cash received',cash(line.bilty_received+line.service_received)],['Customer balance',cash(Math.max(0,line.balance))],['Customer credit',cash(Math.max(0,-line.balance))]])}<div class="buttons"><button type="button" class="btn" data-action="cash-pay-full" data-id="${line.delivery_item_id}">Paid in full</button><button type="button" class="btn" data-action="cash-pay-none" data-id="${line.delivery_item_id}">No payment</button></div><div class="form-grid">${field('bilty_received_'+line.delivery_item_id,'Bilty cash received (Rs)','0','number','min="0" step="0.01"')}${field('service_received_'+line.delivery_item_id,'Loading / Suzuki received (Rs)','0','number','min="0" step="0.01"')}</div><div data-cash-line-feedback="${line.delivery_item_id}" class="delivery-line-totals" aria-live="polite"></div></section>`).join('')}<div id="cash-collect-summary" class="shipment-breakdown" aria-live="polite"></div><section id="cash-prior-balances" class="customer-prior-balances" data-customer-balance-context data-context="cash" data-exclude="${invoice.header.id}" hidden></section><div class="note-box">Any amount not collected stays on the selected bilty customer’s account. You can collect it later here. Amounts above the balance create customer credit.</div><div id="form-error" class="error" hidden></div><div class="form-actions">${btn('Close','close-modal')}<button class="btn primary" type="submit">${review?'Update entry':'Record cash / leave balance on account'}</button></div></form><hr><h3>Collection history</h3>${invoice.receipts.map(receipt=>`<div class="summary-row"><span>${fmtdate(receipt.dated)} · ${esc(receipt.created_by)}<small>${esc(receipt.cash_account||'Customer account')} · ${esc(receipt.notes)}</small></span><strong>${cash(receipt.amount)}</strong></div>`).join('')||'<p class="note">No cash recorded yet.</p>'}`);
  if(review){const form=$('#delivery-cash-form');for(const [name,value] of Object.entries(review.payload)){if(name==='items')continue;const input=form.elements.namedItem(name);if(input)input.value=value;}for(const line of review.payload.items)for(const key of ['bilty_received','service_received']){const input=form.elements.namedItem(key+'_'+line.id);if(input)input.value=line[key];}if(!isSuper()){$$('input,select,button[data-action="cash-pay-full"],button[data-action="cash-pay-none"],button[type="submit"]',form).forEach(input=>input.disabled=true);$('button[type="submit"]',form).textContent='Awaiting approval';}}
  updateCashReceivingTotals();loadCustomerDues($('#cash-prior-balances'));modalSnapshot=modalValues();
  setCashPrintContext(invoice);
@@ -4932,7 +4968,7 @@ document.addEventListener('change',event=>{if(event.target.id==='cash-status'){c
 
 async function pendingCashCollections(){
  const data=await api('pending_cash_collections',null,{page:state.page});listData=data;
- return head('Pending cash collections',isSuper()?'Review munshi cash collections before posting customer and cash balances.':'Your cash submissions stay here until admin approval.',btn('Refresh','refresh',false,'refresh'))+`<section class="panel"><div class="table-scroll"><table><thead><tr><th>Submission</th><th>Delivery</th><th>Submitted by</th><th>Date</th><th>Receiver</th><th>Cash submitted</th><th></th></tr></thead><tbody>${data.rows.map(row=>`<tr><td>PENDING-CASH-${row.id}<small>${esc(row.submitted_at)}</small></td><td>${esc(row.reference)}${row.delivery_mode==='walkin'?tag('Walk-in delivery','green'):''}</td><td>${esc(row.submitted_name)}</td><td>${fmtdate(row.dated)}</td><td>${esc(row.receiver)}</td><td><strong>${cash(row.amount)}</strong></td><td><button class="btn primary" data-action="review-pending-cash" data-id="${row.id}">${isSuper()?'Review & approve':'View submission'}</button>${isSuper()?` <button class="btn" data-action="discard-pending-cash" data-id="${row.id}">Discard entry</button>`:''}</td></tr>`).join('')}</tbody></table></div>${data.rows.length?'':empty('No cash collections awaiting approval.')}${pagination(data)}</section>`;
+ return head('Pending cash collections',isSuper()?'Review munshi cash collections before posting customer and cash balances.':'Your cash submissions stay here until admin approval.',btn('Refresh','refresh',false,'refresh'))+`<section class="panel"><div class="table-scroll"><table><thead><tr><th>Submission</th><th>Delivery</th><th>Submitted by</th><th>Date</th><th>Receiver</th><th>Cash submitted</th><th></th></tr></thead><tbody>${data.rows.map(row=>`<tr><td>PENDING-CASH-${row.id}<small>${esc(row.submitted_at)}</small></td><td>${esc(row.reference)}${row.delivery_mode==='walkin'?tag('Walk-in delivery','green'):''}</td><td>${esc(row.submitted_name)}</td><td>${fmtdate(row.dated)}</td><td>${esc(row.receiver)}</td><td><strong>${cash(row.amount)}</strong></td><td><button class="btn primary" data-action="review-pending-cash" data-id="${row.id}">${isSuper()?'Review & update':'View submission'}</button>${isSuper()?` <button class="btn" data-action="discard-pending-cash" data-id="${row.id}">Discard entry</button>`:''}</td></tr>`).join('')}</tbody></table></div>${data.rows.length?'':empty('No cash collections awaiting approval.')}${pagination(data)}</section>`;
 }
 async function reviewPendingCash(id){const review=await api('cash_collection_submission',null,{id});await unifiedOpen(review.delivery_id,id);}
 

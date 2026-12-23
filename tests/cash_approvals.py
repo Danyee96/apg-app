@@ -40,10 +40,17 @@ def check(base,database,password):
  current=admin.call('delivery_cash_invoice',params={'id':id});old={**payload,'version':current['version'],'request_key':str(uuid.uuid4()),'notes':'Preserved legacy queue','items':[{'id':current['lines'][0]['delivery_item_id'],'bilty_received':'0','loading_received':'0','suzuki_received':'5'}]}
  raw=json.dumps(old,separators=(',',':'));digest=hashlib.sha256(raw.encode()).hexdigest();actor=db.execute("SELECT id FROM users WHERE username='cash-review-ops-0'").fetchone()[0]
  db.execute("INSERT INTO cash_collection_submissions(delivery_id,submitted_by,submitted_name,payload,request_key,request_hash) VALUES(?,?,?,?,?,?)",(id,actor,'cash-review-ops-0',raw,old['request_key'],digest));queued=db.execute('SELECT last_insert_rowid()').fetchone()[0];db.commit()
+ assert any(r['id']==queued and r['kind']=='delivery_cash' and r['amount']==500 for r in admin.call('approvals')['rows'])
+ review=admin.call('cash_collection_submission',params={'id':queued})
+ before=admin.call('ledger',params={'account_id':cash})['closing']
+ updated=admin.call('update_pending_cash',{**review['payload'],'pending_id':queued,'pending_version':review['version'],'notes':'Corrected pending receipt'})
+ assert updated['pending'] and admin.call('ledger',params={'account_id':cash})['closing']==before
+ assert admin.call('cash_collection_submission',params={'id':queued})['payload']['notes']=='Corrected pending receipt'
+
  code='require "bootstrap.php"; require "access.php"; require "delivery_cash.php"; require "delivery_unified.php"; echo json_encode(settle_pending_delivery_cash());'
  transition=json.loads(subprocess.run(['php','-r',code],cwd=pathlib.Path(__file__).resolve().parents[1],env=dict(os.environ,APG_STORAGE=str(pathlib.Path(database).parent)),capture_output=True,text=True,check=True).stdout)
  assert transition['posted']>=1 and not transition['errors']
- history=db.execute('SELECT * FROM cash_collection_submissions WHERE id=?',(queued,)).fetchone();assert history['status']=='approved' and history['payload']==raw and history['approved_by'] is None
+ history=db.execute('SELECT * FROM cash_collection_submissions WHERE id=?',(queued,)).fetchone();assert history['status']=='approved' and json.loads(history['payload'])['notes']=='Corrected pending receipt' and history['approved_by'] is None;assert db.execute("SELECT before_payload FROM approval_revisions WHERE kind='delivery_cash' AND submission_id=?",(queued,)).fetchone()[0]==raw
  assert db.execute('SELECT created_by FROM delivery_cash_receipts WHERE id=?',(history['receipt_id'],)).fetchone()[0]=='cash-review-ops-0'
  assert ops.call('receive_delivery_cash',old,status=201)['replayed']
  count=db.execute('SELECT count(*) FROM delivery_cash_receipts WHERE delivery_id=?',(id,)).fetchone()[0]

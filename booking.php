@@ -88,13 +88,13 @@ function booking_review_version(array $rows,int $station,string $dated,array $to
  return shipment_version([$station,$dated,array_column($rows,'id'),$totals]);
 }
 
-function booking_write(string $action,array $p,array $user): array {
+function booking_write(string $action,array $p,array $user,bool $insideTransaction=false): array {
  $dispatch=$action==='booking_dispatch_save';
  $table=$dispatch?'booking_dispatches':'booking_goods';
  $key=text($p,'request_key',100,true);
  if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))fail('Invalid booking request key.');
  $hash=shipment_version($p);
- return transaction(function()use($dispatch,$table,$key,$hash,$p,$user){
+ $save=function()use($dispatch,$table,$key,$hash,$p,$user){
   $old=one("SELECT id,actor_id,request_hash FROM $table WHERE request_key=?",[$key]);
   if($old){
    if((int)$old['actor_id']!==(int)$user['id']||!hash_equals($old['request_hash'],$hash))throw new RuntimeException('This booking request was already used.',409);
@@ -124,7 +124,7 @@ function booking_write(string $action,array $p,array $user): array {
    $advanceVoucher=booking_cash_voucher($dated,"Booking customer advance · BK-$id · $bilty",[[$cash,$advance,0],['2-204-BKG',0,$advance]],$user,$cash);
    run('UPDATE booking_goods SET expense_voucher_id=?,advance_voucher_id=? WHERE id=?',[$expenseVoucher,$advanceVoucher,$id]);
    audit('booked','booking_goods',$id);
-   return ['id'=>$id];
+   return ['id'=>$id,'amount'=>$expense+$advance];
   }
 
   $rows=booking_dispatch_selection($p,$station,$dated);
@@ -150,8 +150,8 @@ function booking_write(string $action,array $p,array $user): array {
   run('UPDATE booking_dispatches SET voucher_id=? WHERE id=?',[$voucher,$id]);
   run("UPDATE booking_goods SET dispatch_id=? WHERE id IN ($marks)",[$id,...$ids]);
   audit('settled','booking_delivery',$id);
-  return ['id'=>$id,'totals'=>$totals,'cash_received'=>$received,'outstanding'=>$outstanding];
- });
+  return ['id'=>$id,'totals'=>$totals,'cash_received'=>$received,'outstanding'=>$outstanding,'amount'=>$received+max(0,-$net)];
+ };return $insideTransaction?$save():transaction($save);
 }
 
 function booking_dispatch_balances_sql(): string {
@@ -180,12 +180,12 @@ function booking_driver_previous(array $p): array {
  return ['outstanding'=>$total,'trips'=>$trips];
 }
 
-function booking_receive_driver_cash(array $p,array $user): array {
+function booking_receive_driver_cash(array $p,array $user,bool $insideTransaction=false): array {
  $id=(int)($p['id']??0);
  $key=text($p,'request_key',100,true);
  if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))fail('Invalid booking receipt request key.');
  $hash=shipment_version($p);
- return transaction(function()use($p,$user,$id,$key,$hash){
+ $save=function()use($p,$user,$id,$key,$hash){
   $prior=one('SELECT id,actor_id,request_hash FROM booking_driver_receipts WHERE request_key=?',[$key]);
   if($prior){
    if((int)$prior['actor_id']!==(int)$user['id']||!hash_equals($prior['request_hash'],$hash))throw new RuntimeException('This receipt request was already used.',409);
@@ -207,13 +207,13 @@ function booking_receive_driver_cash(array $p,array $user): array {
   ]);
   $receipt=(int)db()->lastInsertId();
   audit('received','booking_driver_receipt',$receipt);
-  return ['id'=>$receipt,'outstanding'=>(int)$dispatch['outstanding']-$received];
- });
+  return ['id'=>$receipt,'outstanding'=>(int)$dispatch['outstanding']-$received,'amount'=>$received];
+ };return $insideTransaction?$save():transaction($save);
 }
 
 function booking_routes(string $action,string $method,array $p,array $user): void {
- if($method==='POST' && in_array($action,['booking_goods_save','booking_dispatch_save'],true))response(booking_write($action,$p,$user));
- if($action==='booking_driver_receive'&&$method==='POST')response(booking_receive_driver_cash($p,$user));
+ if($method==='POST' && in_array($action,['booking_goods_save','booking_dispatch_save'],true))response($user['role']==='operations'?munshi_submit($action==='booking_goods_save'?'booking_goods':'booking_dispatch',$p,$user):booking_write($action,$p,$user));
+ if($action==='booking_driver_receive'&&$method==='POST')response($user['role']==='operations'?munshi_submit('booking_receipt',$p,$user):booking_receive_driver_cash($p,$user));
  if($action==='booking_workspace'&&$method==='GET'){
   $station=(int)($_GET['station_id']??0);
   $args=[];$where=' WHERE 1=1';

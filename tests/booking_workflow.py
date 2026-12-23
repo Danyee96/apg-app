@@ -99,8 +99,14 @@ def check(base, database, password):
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     token = call('session')['csrf']
     call('login', {'username': 'booking-munshi', 'password': operator_password})
-    prepaid = call('booking_goods_save', {**payload, 'bilty': 'BK-HTTP-2', 'advance': '800',
+    pending = call('booking_goods_save', {**payload, 'bilty': 'BK-HTTP-2', 'advance': '800',
                                           'request_key': str(uuid.uuid4())})
+    assert pending['pending']
+    operator_opener, operator_token = opener, token
+    opener, token = admin_opener, admin_token
+    assert any(row['id']==pending['id'] and row['kind']=='booking_goods' for row in call('approvals')['rows'])
+    prepaid = call('approve_munshi_submission', {'id':pending['id']}, expected=201)
+    opener, token = operator_opener, operator_token
     with sqlite3.connect(database) as db:
         expense_entry = db.execute(
             "SELECT e.id FROM operator_cash_entries e JOIN booking_goods b ON b.expense_voucher_id=e.voucher_id "
@@ -109,8 +115,10 @@ def check(base, database, password):
     dispatch.update(items=[prepaid['id']], cash_received='0', request_key=str(uuid.uuid4()))
     review = call('booking_review', dispatch)
     assert review['totals']['driver_net'] == -45000
-    call('booking_dispatch_save', {**dispatch, 'review_version': review['version']})
+    pending_dispatch=call('booking_dispatch_save', {**dispatch, 'review_version': review['version']})
+    assert pending_dispatch['pending']
     opener, token = admin_opener, admin_token
+    call('approve_munshi_submission', {'id':pending_dispatch['id']}, expected=201)
     assert balance() == original + 50000
     assert not call('daily_expense_entry', id=expense_entry)['entry']['can_edit']
     call('edit_daily_expense', {'id': expense_entry, 'request_key': str(uuid.uuid4())}, expected=409)
@@ -122,6 +130,14 @@ def check(base, database, password):
     saved_unpaid = call('booking_dispatch_save', {**dispatch, 'review_version': review['version']})
     assert saved_unpaid['outstanding'] == 25000
     assert balance() == funded_balance
+    opener, token = operator_opener, operator_token
+    pending_receipt = call('booking_driver_receive', {'id':saved_unpaid['id'],'request_key':str(uuid.uuid4()),'dated':dated,'amount':'100','cash_account_id':cash})
+    assert pending_receipt['pending']
+    opener, token = admin_opener, admin_token
+    assert balance() == funded_balance
+    assert any(row['kind']=='booking_receipt' and row['id']==pending_receipt['id'] for row in call('approvals')['rows'])
+    approved_receipt = call('approve_munshi_submission', {'id':pending_receipt['id'],'amount':'150'}, expected=201)
+    assert approved_receipt['outstanding']==10000 and balance()==funded_balance+15000
     print('PASS: booking expense, advance, station filtering, commission, Cash Book, partial and unpaid dispatches, later receipts, and replay')
 
 

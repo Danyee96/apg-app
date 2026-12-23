@@ -5511,3 +5511,42 @@ window.APG_TRANSLATIONS = {
   "Incoming cash is recorded automatically from deliveries.": ["وصولیاں ڈیلیوری سے خود بخود درج ہوتی ہیں۔", "Wasooliyan delivery se khud ba khud darj hoti hain."],
   "No munshis yet. Add a munshi in Users & permissions.": ["ابھی کوئی منشی نہیں۔ صارفین اور اختیارات میں منشی بنائیں۔", "Abhi koi munshi nahin. Users aur permissions mein munshi banayein."]
 };
+
+Object.assign(window.APG_TRANSLATIONS,{
+  "Approvals": ["منظوریاں", "Manzooriyan"],
+  "More details": ["مزید تفصیل", "Mazeed tafseel"],
+  "Approve collection": ["وصولی منظور کریں", "Wasooli manzoor karein"],
+  "Approve entry": ["اندراج منظور کریں", "Entry manzoor karein"],
+  "No entries awaiting approval.": ["کوئی اندراج منظوری کے انتظار میں نہیں۔", "Koi entry manzoori ke intezar mein nahin."],
+  "Collection submitted for approval.": ["وصولی منظوری کے لیے بھیج دی گئی۔", "Wasooli manzoori ke liye bhej di gayi."],
+  "Entry submitted for approval.": ["اندراج منظوری کے لیے بھیج دیا گیا۔", "Entry manzoori ke liye bhej di gayi."],
+  "Review and correct pending Munshi entries before approving.": ["منشی کے زیر التوا اندراجات منظور کرنے سے پہلے دیکھیں اور درست کریں۔", "Munshi ki pending entries manzoor karne se pehle dekhein aur durust karein."],
+  "Entry approved.": ["اندراج منظور ہوگیا۔", "Entry manzoor ho gayi."],
+  "Collection approved.": ["وصولی منظور ہوگئی۔", "Wasooli manzoor ho gayi."],
+  "Expenses require admin approval.": ["اخراجات کے لیے ایڈمن کی منظوری ضروری ہے۔", "Akhrajaat ke liye admin ki manzoori zaroori hai."],
+  "Type / entry": ["قسم / اندراج", "Qism / entry"]
+});
+
+Object.assign(window.APG_TRANSLATIONS,{
+  "Approve all": ["تمام منظور کریں", "Tamam manzoor karein"],
+  "View all": ["سب دیکھیں", "Sab dekhein"],
+  "awaiting approval": ["منظوری کے انتظار میں", "Manzoori ke intezar mein"],
+  "Total collection": ["کل وصولی", "Kul wasooli"],
+  "Submitted amount": ["درج کردہ رقم", "Darj karda raqam"],
+  "No pending entries.": ["کوئی زیر التوا اندراج نہیں۔", "Koi pending entry nahin."],
+  "Approving…": ["منظور ہو رہا ہے…", "Manzoor ho raha hai…"],
+  "All entries approved.": ["تمام اندراجات منظور ہوگئے۔", "Tamam entries manzoor ho gayi hain."],
+  "Approve every pending entry in this section, including entries beyond the preview?": ["اس حصے کے تمام زیر التوا اندراجات منظور کریں، بشمول باقی اندراجات؟", "Is hissay ki tamam pending entries manzoor karein, baqi entries samait?"]
+});
+
+Object.assign(window.APG_TRANSLATIONS,{
+  "Update entry": ["اندراج درست کریں", "Entry durust karein"],
+  "Entry updated.": ["اندراج درست ہوگیا۔", "Entry update ho gayi."],
+  "Cash to receive": ["وصول کرنے والی نقد رقم", "Wasool karne wali naqad raqam"],
+  "Cash to pay": ["ادا کرنے والی نقد رقم", "Ada karne wali naqad raqam"],
+  "Receive cash & clear": ["نقد وصول کرکے حساب بند کریں", "Naqad wasool karke hisaab band karein"],
+  "Receive cash from Munshi": ["منشی سے نقد وصول کریں", "Munshi se naqad wasool karein"],
+  "Munshi cash settlement recorded.": ["منشی کا نقد حساب درج ہوگیا۔", "Munshi ka naqad hisaab darj ho gaya."]
+});
+
+Object.assign(window.APG_TRANSLATIONS,{"awaiting settlement":["حساب بند ہونے کے انتظار میں","Hisaab band honay ke intezar mein"],"Settle cash & clear":["نقد حساب پورا کرکے بند کریں","Naqad hisaab poora karke band karein"]});

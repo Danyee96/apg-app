@@ -31,6 +31,7 @@ def check(base,database,password):
  row=db.execute('select status,loading,suzuki from items where id=?',(items[0]['id'],)).fetchone();assert tuple(row)==('pending',1000,0)
  assert not admin.call('deliveries',params={'search':'DEL-APPROVAL-0'})['rows']
  assert any(r['id']==pending['id'] for r in admin.call('pending_deliveries')['rows']);assert any(r['id']==pending['id'] for r in ops.call('pending_deliveries')['rows']);assert not other.call('pending_deliveries')['rows']
+ assert any(r['id']==pending_id and r['kind']=='delivery' for r in admin.call('approvals')['rows'])
  assert ops.call('bilties',params={'bilty_exact':'DEL-APPROVAL-0','kind':'incoming'})['rows'][0]['delivery_submission_id']==pending['id']
  ops.call('save_delivery',payload,status=409);other.call('save_delivery',payload,status=409);admin.call('save_delivery',payload,status=409)
  ops.call('delivery_submission',params={'id':pending['id']},status=403);ops.call('discard_delivery_submission',{'id':pending['id']},status=403)

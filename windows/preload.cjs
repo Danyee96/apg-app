@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('apg', Object.freeze({
   reconnect: (username, password) => ipcRenderer.invoke('reconnect', username, password),
   entries: () => ipcRenderer.invoke('entries'),
   entryDetail: id => ipcRenderer.invoke('entry-detail', id),
+  discardConflicts: ids => ipcRenderer.invoke('discard-conflicts', ids),
   retryEntry: id => ipcRenderer.invoke('retry-entry', id),
   incomingLookups: () => ipcRenderer.invoke('incoming-lookups'),
   searchDeliveryBilties: query => ipcRenderer.invoke('search-delivery-bilties', query),

@@ -25,3 +25,19 @@ test('unavailable OS encryption and disabled user cannot be provisioned', () => 
  assert.throws(()=>new OfflineIdentity(':memory:',{...provider,isEncryptionAvailable:()=>false}));
  const auth=new OfflineIdentity(':memory:',provider);assert.throws(()=>auth.provision('u','p',{...user,active:0},lookups));auth.close();
 });
+
+test('workspace refresh updates cached records without extending offline access', () => {
+  let now = 1000;
+  const auth = new OfflineIdentity(':memory:', provider, () => now);
+  auth.provision('munshi', 'secret', user, lookups, 10000);
+  const refreshed = { ...lookups, stations: [{ id: 2, name: 'New station', status: 'A' }] };
+  auth.refreshLookups('munshi', '6', refreshed);
+  assert.equal(auth.authenticate('munshi', 'secret').lookups.stations[0].id, 1);
+  auth.refreshLookups('munshi', '5', refreshed);
+  const result = auth.authenticate('munshi', 'secret');
+  assert.equal(result.lookups.stations[0].id, 2);
+  assert.equal(result.expires, 11000);
+  now = 11000;
+  assert.throws(() => auth.authenticate('munshi', 'secret'), /expired/);
+  auth.close();
+});

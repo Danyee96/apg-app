@@ -22,7 +22,7 @@ function queueDelivery(queue, userId, input, snapshot) {
   const id=randomUUID();
   queue.db.exec('BEGIN IMMEDIATE');
   try {
-    const previous=queue.db.prepare("SELECT payload FROM outbox WHERE user_id=? AND action='save_unified_delivery' AND status IN ('pending','sending','synced','conflict')").all(userId);
+    const previous=queue.db.prepare("SELECT payload FROM outbox WHERE user_id=? AND action='save_unified_delivery' AND NOT EXISTS(SELECT 1 FROM outbox_discarded WHERE id=outbox.id)").all(userId);
     for (const row of previous) if (JSON.parse(row.payload).items.some(item=>seen.has(Number(item.id)))) throw new Error('A selected bilty is already in a saved delivery on this device.');
     queue.enqueue(userId,'save_unified_delivery',payload,id);
     queue.db.exec('COMMIT'); return id;

@@ -26,8 +26,66 @@ function addBilty(values = null) {
   row.querySelector('.remove-bilty').addEventListener('click', () => { if ($('bilty-rows').children.length === 1) { message('Keep at least one bilty.'); return; } row.remove(); });
   $('bilty-rows').append(row);
 }
+let shownConflicts = '';
+async function showConflicts(rows, force = false) {
+  const conflicts = rows.filter(row => row.status === 'conflict');
+  $('review-conflicts').hidden = !conflicts.length;
+  const key = conflicts.map(row => row.id).join(',');
+  const dialog = $('sync-conflicts');
+  if (!key) {
+    shownConflicts = '';
+    if (dialog.open) dialog.close();
+    return;
+  }
+  if (!force && key === shownConflicts) return;
+  const details = await Promise.all(conflicts.map(row => window.apg.entryDetail(row.id)));
+  if ($('workspace').hidden || (!force && key === shownConflicts)) return;
+  shownConflicts = key;
+  const list = $('conflict-rows');
+  list.replaceChildren();
+  for (const detail of details) {
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.name = 'discard';
+    checkbox.value = detail.id;
+    const text = document.createElement('span');
+    text.textContent = detail.error?.message || 'Entry needs review.';
+    const summary = document.createElement('pre');
+    summary.textContent = shipmentDetails(detail.payload);
+    label.append(checkbox, text, summary);
+    list.append(label);
+  }
+  $('conflicts-form').querySelector('[type="submit"]').disabled = true;
+  $('conflict-error').hidden = true;
+  if (!dialog.open) dialog.showModal();
+}
+$('review-conflicts').addEventListener('click', async () => {
+  try { await showConflicts(await window.apg.entries(), true); }
+  catch { message('Could not load sync conflicts.'); }
+});
+$('close-conflicts').addEventListener('click', () => $('sync-conflicts').close());
+$('conflicts-form').addEventListener('change', event => {
+  event.currentTarget.querySelector('[type="submit"]').disabled = !event.currentTarget.querySelector('input:checked');
+});
+$('conflicts-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  const selected = new FormData(event.currentTarget).getAll('discard');
+  button.disabled = true;
+  try {
+    await window.apg.discardConflicts(selected);
+    await refresh();
+    message('Selected offline entries discarded.');
+  } catch (error) {
+    $('conflict-error').textContent = error.message;
+    $('conflict-error').hidden = false;
+    button.disabled = false;
+  }
+});
 async function refresh() {
   const rows = await window.apg.entries();
+  await showConflicts(rows);
   const list = $('entries'); list.replaceChildren();
   if (!rows.length) { list.textContent = 'No queued entries for this account.'; return; }
   for (const row of rows) {
@@ -40,6 +98,13 @@ async function refresh() {
     entry.append(title, status, date, view); list.append(entry);
   }
 }
+$('login-form').addEventListener('click', event => {
+  const button = event.target.closest('[data-login-email]');
+  if (!button) return;
+  $('username').value = button.dataset.loginEmail;
+  $('password').value = '';
+  $('password').focus();
+});
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault(); const button = event.submitter; button.disabled = true; message('Signing in…');
   try { const user = await (button.value === 'offline' ? window.apg.loginOffline($('username').value, $('password').value) : window.apg.login($('username').value, $('password').value)); $('password').value = ''; $('account').textContent = `Signed in as ${user.name}${user.offline ? ' · Offline' : ' · Online'}`; $('sync').disabled = !!user.offline; $('reconnect-form').hidden = !user.offline; $('reconnect-username').value=$('username').value; $('login').hidden = true; $('workspace').hidden = false; const today=new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); $('delivery-date').value=today; deliverySelection.clear(); $('delivery-selected').textContent='No bilties selected.'; const refs = await window.apg.incomingLookups(); $('incoming').hidden = !refs; if (refs) { const select=$('station'); select.replaceChildren(); for (const row of refs.stations) { const option=document.createElement('option'); option.value=row.id; option.textContent=`${row.name} (${row.id})`; select.append(option); } customers=refs.customers; $('bilty-rows').replaceChildren(); addBilty(); $('dated').value = today; } await refresh(); clearInterval(statusTimer); statusTimer=setInterval(async()=>{ try { const status=await window.apg.syncStatus(); $('sync-status').textContent=`Automatic sync: ${status.state}`; if(status.state==='authentication'){ $('sync').disabled=true; $('reconnect-form').hidden=false; } await refresh(); } catch { $('sync-status').textContent='Sign in again to continue.'; clearInterval(statusTimer); } },5000); message(user.offline ? 'Offline mode: sign in online to sync saved entries.' : ''); }
@@ -58,7 +123,7 @@ $('reconnect-form').addEventListener('submit', async event => {
   catch { $('reconnect-password').value=''; message('Reconnect failed. Check your connection and use the same account.'); }
   finally { event.submitter.disabled=false; }
 });
-$('signout').addEventListener('click', async () => { try { await window.apg.signout(); clearInterval(statusTimer); $('sync-status').textContent=''; $('workspace').hidden = true; $('login').hidden = false; $('entries').replaceChildren(); $('entry-payload').textContent = ''; $('entry-detail').hidden = true; reviewedEntry = null; editingEntry = null; $('cancel-edit').hidden = true; $('save-incoming').textContent = 'Save shipment to this computer'; message('Signed out.'); } catch { message('Wait for sync to finish before signing out.'); } });
+$('signout').addEventListener('click', async () => { try { await window.apg.signout(); shownConflicts = ''; clearInterval(statusTimer); $('sync-status').textContent=''; $('workspace').hidden = true; $('login').hidden = false; $('entries').replaceChildren(); $('entry-payload').textContent = ''; $('entry-detail').hidden = true; reviewedEntry = null; editingEntry = null; $('cancel-edit').hidden = true; $('save-incoming').textContent = 'Save shipment to this computer'; message('Signed out.'); } catch { message('Wait for sync to finish before signing out.'); } });
 $('close-entry').addEventListener('click', () => { $('entry-detail').hidden = true; $('entry-payload').textContent = ''; reviewedEntry = null; });
 $('edit-entry').addEventListener('click', async () => { try { const detail = await window.apg.entryDetail(reviewedEntry); if (detail.status !== 'pending' || detail.attempts !== 0) throw new Error(); const data = detail.payload; $('dated').value=data.dated; $('station').value=String(data.station_id); $('truck').value=data.truck; for (const input of $('incoming-form').querySelectorAll(':scope > label [name]')) input.value = data[input.name] ?? ''; $('bilty-rows').replaceChildren(); for (const item of data.items) addBilty(item); editingEntry=detail.id; $('save-incoming').textContent='Save changes to this computer'; $('cancel-edit').hidden=false; $('entry-detail').hidden=true; $('incoming-form').scrollIntoView({behavior:'smooth'}); message('Editing an unsent entry. Sync may start before you save.'); } catch { message('This entry is no longer available for editing.'); } });
 $('cancel-edit').addEventListener('click', () => { editingEntry=null; $('incoming-form').reset(); $('bilty-rows').replaceChildren(); addBilty(); $('save-incoming').textContent='Save shipment to this computer'; $('cancel-edit').hidden=true; message('Edit cancelled. The saved entry was not changed.'); });

@@ -829,52 +829,36 @@ function params(extra = {}) {
     __render: requestID,
   };
 }
+function overviewMetrics(metrics) {
+  const tones = ["teal-vivid", "teal-deep", "gold-vivid", "signature"];
+  return `<div class="metrics home-metrics">${metrics.map(([label, value, ic, description, view], index) => {
+    const interactive = canView(view);
+    const tagName = interactive ? "button" : "div";
+    return `<${tagName} class="overview-metric overview-metric--${tones[index]}" ${interactive ? `type="button" data-view="${view}"` : ""}>
+      <span class="overview-metric-label">${icon(ic)}${label}</span>
+      <span class="overview-metric-footer"><span><strong>${num(value)}</strong><small>${description}</small></span>${interactive ? `<span class="overview-metric-action" aria-hidden="true">${icon("arrow")}</span>` : ""}</span>
+    </${tagName}>`;
+  }).join("")}</div>`;
+}
 async function overview() {
   let d = await api("dashboard", null, {
     date: state.date,
     __render: requestID,
   });
   return (
-    head(
-      "A clear view of your day.",
-      "Arrivals, deliveries and customers. Everything in one place.",
-      `<label class="date-chip">${icon("calendar")}<input type="date" id="working-date" aria-label="Overview date" value="${state.date}"></label>${btn("New incoming", "new-incoming", true, "plus")}`,
-    ) +
-    `<div class="screen-note">${icon("info")} Showing activity for ${fmtdate(d.date)}. Original backup: ${fmtdate(session.backup_date)}.</div><div class="metrics">${[
-      [
-        "Incoming shipments",
-        d.incoming,
-        "incoming",
-        "",
-        "Arrived on selected date",
-      ],
-      [
-        "Deliveries recorded",
-        d.deliveries,
-        "truck",
-        "green",
-        "Handed over on selected date",
-      ],
-      [
-        "Awaiting delivery",
-        d.pending,
-        "clock",
-        "orange",
-        "All pending incoming bilties",
-      ],
-      [
-        "Customer accounts",
-        d.customers,
-        "users",
-        "purple",
-        "Your registered customer list",
-      ],
-    ]
-      .map(
-        ([l, v, i, c, n]) =>
-          `<div class="metric"><div class="metric-top">${l}<div class="metric-icon ${c}">${icon(i)}</div></div><strong>${num(v)}</strong><small>${n}</small></div>`,
-      )
-      .join("")}</div><div class="quick-actions">${[
+    `<section class="overview-welcome">
+      ${head(
+        `Welcome, ${esc(displayName())}.`,
+        `Activity for ${fmtdate(d.date)}`,
+        `<label class="date-chip">${icon("calendar")}<input type="date" id="working-date" aria-label="Overview date" value="${state.date}"></label>${btn("New incoming", "new-incoming", true, "plus")}`,
+      )}
+      ${overviewMetrics([
+        ["Incoming shipments", d.incoming, "incoming", "Arrived on selected date", "incoming"],
+        ["Deliveries recorded", d.deliveries, "truck", "Handed over on selected date", "deliveries"],
+        ["Awaiting delivery", d.pending, "clock", "All pending incoming bilties", "bilties"],
+        ["Customer accounts", d.customers, "users", "Your registered customer list", "customers"],
+      ])}
+    </section><div class="screen-note">${icon("info")} Original backup: ${fmtdate(session.backup_date)}.</div><div class="quick-actions">${[
       [
         "Record an arrival",
         "Add a truck and its bilties",
@@ -3320,30 +3304,19 @@ async function dashboard() {
   const max = Math.max(1, ...d.trend.map((r) => r.incoming + r.booking));
   const trendTotal = d.trend.reduce((n, r) => n + r.incoming + r.booking, 0);
   return (
-    head(
-      `${greeting}, ${esc(displayName())}.`,
-      "Here’s what’s moving across your business.",
-      `<label class="date-chip">${icon("calendar")}<input type="date" id="working-date" aria-label="Dashboard date" value="${state.date}"></label><button class="btn primary" data-dashboard="incoming">${icon("plus")}New incoming</button>`,
-      "YOUR DAILY WORKSPACE",
-    ) +
-    `<section class="dispatch-hero"><div class="hero-copy"><span class="hero-label"><span class="dot"></span> AZAD PAKISTAN GOODS</span><h2>Every shipment.<br>One clear picture.</h2><p>From the first bilty to the final handover.<br>Your day, organised and ready to move.</p><div class="buttons"><button class="btn hero-primary" data-dashboard="delivery">Deliver goods ${icon("arrow")}</button><button class="btn hero-secondary" data-dashboard="booking">${icon("plus")}Create booking</button></div><div class="hero-foot">${icon("pin")}D. I. Khan <span>•</span> Connected by goods. Built on trust.</div></div><div class="route-art" aria-hidden="true"><div class="route-grid"></div><svg viewBox="0 0 480 260"><path class="route-shadow" d="M65 185H155Q185 185 185 155V105Q185 75 215 75H380"/><path class="route-line" d="M65 185H155Q185 185 185 155V105Q185 75 215 75H380"/><circle cx="65" cy="185" r="9"/><circle cx="380" cy="75" r="9"/></svg><div class="route-stop origin">${icon("box")}<div><b>Goods received</b><small>Every detail, in place</small></div><span class="route-check">✓</span></div><div class="route-stop destination">${icon("truck")}<div><b>Ready for delivery</b><small>The next step is clear</small></div><span class="route-check">✓</span></div><div class="route-bubble">${icon("truck")}</div><span class="route-caption">A BETTER WAY TO KEEP MOVING</span></div></section>
- <div class="metrics home-metrics">${[
-   ["Incoming shipments", d.incoming, "incoming", "blue", "On selected date"],
-   ["Outgoing bookings", d.bookings, "booking", "purple", "On selected date"],
-   ["Deliveries completed", d.deliveries, "check", "green", "On selected date"],
-   [
-     "Awaiting delivery",
-     d.pending,
-     "clock",
-     "orange",
-     "All pending incoming bilties",
-   ],
- ]
-   .map(
-     ([title, value, ic, color, description]) =>
-       `<div class="metric"><div class="metric-top"><span>${title}</span><span class="metric-icon ${color}">${icon(ic)}</span></div><strong>${num(value)}</strong><small>${description}</small></div>`,
-   )
-   .join("")}</div>
+    `<section class="overview-welcome">
+      ${head(
+        `${greeting}, ${esc(displayName())}.`,
+        "Here’s what’s moving across your business.",
+        `<label class="date-chip">${icon("calendar")}<input type="date" id="working-date" aria-label="Dashboard date" value="${state.date}"></label><button class="btn primary" data-dashboard="incoming">${icon("plus")}New incoming</button>`,
+      )}
+      ${overviewMetrics([
+        ["Incoming shipments", d.incoming, "incoming", "On selected date", "incoming"],
+        ["Outgoing bookings", d.bookings, "booking", "On selected date", "booking"],
+        ["Deliveries completed", d.deliveries, "check", "On selected date", "deliveries"],
+        ["Awaiting delivery", d.pending, "clock", "All pending incoming bilties", "bilties"],
+      ])}
+    </section>
  <div class="dashboard-workgrid"><section class="panel movement-panel"><div class="panel-head"><div><span class="section-kicker">THE BIG PICTURE</span><h2>Goods movement</h2><p>Shipments in the 7 days ending ${fmtdate(d.date)}</p></div><div class="chart-legend"><span><i></i>Incoming</span><span><i></i>Booking</span></div></div><div class="chart-summary"><strong>${num(trendTotal)}</strong><span>shipments recorded</span></div><div class="movement-chart" role="img" aria-label="${esc(d.trend.map((r) => fmtdate(r.dated) + ": " + r.incoming + " incoming, " + r.booking + " bookings").join("; "))}">${d.trend.map((r) => `<div class="chart-column"><div class="chart-track"><div class="chart-stack" style="height:${((r.incoming + r.booking) / max) * 100}%" title="${esc(fmtdate(r.dated))}: ${r.incoming} incoming, ${r.booking} bookings"><span class="chart-booking" style="flex:${r.booking}"></span><span class="chart-incoming" style="flex:${r.incoming}"></span></div></div><span>${fmtdate(r.dated).slice(0, 7)}</span></div>`).join("")}</div></section>
  <section class="panel pending-panel"><div class="panel-head"><div><span class="section-kicker">UP NEXT</span><h2>Delivery queue</h2><p>Pending goods by origin station</p></div><span class="count-badge">${num(d.pending)}</span></div><div class="panel-body">${d.stations.length ? d.stations.map((r, i) => `<div class="queue-station"><span class="station-symbol">${icon("pin")}</span><div><div class="station-label"><b>${esc(r.name || "Not recorded")}</b><span>${num(r.count)} bilties</span></div><div class="bar"><span style="width:${(r.count / Math.max(1, d.pending)) * 100}%"></span></div></div></div>`).join("") : '<div class="queue-clear">' + icon("check") + "<b>All caught up.</b><p>No incoming bilties are awaiting delivery.</p></div>"}<button class="btn queue-button" data-dashboard="delivery">Open delivery queue ${icon("arrow")}</button></div></section></div>
  <section class="panel recent-panel"><div class="panel-head"><div><span class="section-kicker">LATEST ACTIVITY</span><h2>Recent goods entries</h2><p>Your latest incoming shipments and bookings across all dates</p></div><button class="btn small" data-view="incoming">View incoming ${icon("arrow")}</button></div>${shipmentTable(d.recent, false)}</section>
@@ -4623,8 +4596,16 @@ function auth() {
   const setup = session.setup;
   toggleMenu(false);
   $("#app").innerHTML =
-    `<div class="auth-layout"><div class="auth-art"><div class="brand"><div class="brand-mark">${icon("box")}</div><div><b>APG<span>.</span></b><small>AZAD PAKISTAN GOODS</small></div></div><div class="auth-story"><span class="hero-label"><span class="dot"></span> YOUR BUSINESS, IN GOOD HANDS</span><h1>Goods in motion.<br>Business in order.</h1><p>A clear path from incoming goods to delivery.<br>One workspace for the people who keep it moving.</p><div class="auth-journey"><span>${icon("incoming")}Receive</span><i></i><span>${icon("box")}Organise</span><i></i><span>${icon("truck")}Deliver</span></div></div><footer><span>${icon("pin")} D. I. Khan, Pakistan</span><span>AZAD PAKISTAN GOODS</span></footer></div><div class="auth-side">${APG.picker()}<div class="auth-form"><span class="auth-overline">WELCOME TO YOUR WORKSPACE</span><div class="auth-mark">${icon("box")}</div><h1>${setup ? "A fresh start." : "Welcome back."}</h1><p class="subtitle">${setup ? "Create an administrator login to get started." : "Sign in and pick up where you left off."}</p><form id="auth-form">${field("username", "Username", "", "text", 'required autocomplete="username" maxlength="40" placeholder="Enter your username"')}${field("password", setup ? "Create a password" : "Password", "", "password", `required autocomplete="${setup ? "new-password" : "current-password"}" ${setup ? 'minlength="10"' : ""} maxlength="128" placeholder="Enter your password"`)}<button type="button" class="password-toggle" data-action="toggle-password" aria-pressed="false" aria-controls="f-password">Show</button>${setup ? '<p class="note">Use at least 10 characters.</p>' : ""}<div class="error" id="form-error" role="alert" hidden></div><button type="submit" class="btn primary auth-submit">${setup ? "Create workspace" : "Sign in to workspace"} ${icon("arrow")}</button></form><div class="auth-trust">${icon("shield")}<span>Your goods, customers and accounts.<br>All together. All in one place.</span></div></div><div class="auth-bottom">Azad Pakistan Goods <span>•</span> Goods & accounts</div></div></div>`;
+    `<div class="auth-layout"><div class="auth-art"><div class="brand"><div class="brand-mark">${icon("box")}</div><div><b>APG<span>.</span></b><small>AZAD PAKISTAN GOODS</small></div></div><div class="auth-story"><span class="hero-label"><span class="dot"></span> YOUR BUSINESS, IN GOOD HANDS</span><h1>Goods in motion.<br>Business in order.</h1><p>A clear path from incoming goods to delivery.<br>One workspace for the people who keep it moving.</p><div class="auth-journey"><span>${icon("incoming")}Receive</span><i></i><span>${icon("box")}Organise</span><i></i><span>${icon("truck")}Deliver</span></div></div><footer><span>${icon("pin")} D. I. Khan, Pakistan</span><span>AZAD PAKISTAN GOODS</span></footer></div><div class="auth-side">${APG.picker()}<div class="auth-form"><span class="auth-overline">WELCOME TO YOUR WORKSPACE</span><div class="auth-mark">${icon("box")}</div><h1>${setup ? "A fresh start." : "Welcome back."}</h1><p class="subtitle">${setup ? "Create an administrator login to get started." : "Sign in and pick up where you left off."}</p><form id="auth-form">${setup?"":`<div class="login-shortcuts"><button type="button" class="btn" data-login-email="waqas@gmail.com">Super admin</button><button type="button" class="btn" data-login-email="tanveer@gmail.com">Munshi</button></div>`}${field("username", "Username", "", "text", 'required autocomplete="username" maxlength="40" placeholder="Enter your username"')}${field("password", setup ? "Create a password" : "Password", "", "password", `required autocomplete="${setup ? "new-password" : "current-password"}" ${setup ? 'minlength="10"' : ""} maxlength="128" placeholder="Enter your password"`)}<button type="button" class="password-toggle" data-action="toggle-password" aria-pressed="false" aria-controls="f-password">Show</button>${setup ? '<p class="note">Use at least 10 characters.</p>' : ""}<div class="error" id="form-error" role="alert" hidden></div><button type="submit" class="btn primary auth-submit">${setup ? "Create workspace" : "Sign in to workspace"} ${icon("arrow")}</button></form><div class="auth-trust">${icon("shield")}<span>Your goods, customers and accounts.<br>All together. All in one place.</span></div></div><div class="auth-bottom">Azad Pakistan Goods <span>•</span> Goods & accounts</div></div></div>`;
 }
+document.addEventListener("click",event=>{
+  const button=event.target.closest("#auth-form [data-login-email]");
+  if(!button)return;
+  const form=button.form;
+  form.elements.username.value=button.dataset.loginEmail;
+  form.elements.password.value="";
+  form.elements.password.focus();
+});
 function startupError(message) {
   $("#app").innerHTML =
     `<div class="startup-error"><div class="brand-mark">${icon("box")}</div><h1>Your workspace isn’t ready yet.</h1><p>${esc(message)}</p><button type="button" class="btn primary" data-action="reload-app">${icon("refresh")}Try again</button><small>If this continues, ask your administrator to check the database and hosting configuration.</small></div>`;

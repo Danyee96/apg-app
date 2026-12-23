@@ -23,12 +23,28 @@ class OfflineIdentity {
     if (!lookups || !Array.isArray(lookups.accounts) || !Array.isArray(lookups.stations)) throw new Error('User lookups are required.');
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || ttlMs > 24 * 60 * 60 * 1000) throw new Error('Invalid offline access duration.');
     const salt = randomBytes(16), verifier = scryptSync(password, salt, 32);
-    // Retain only fields required for the incoming-goods preview.
     const snapshot = { version: 1, user: { id: user.id, username: user.username, full_name: user.full_name, role: user.role, permissions: user.permissions },
-      lookups: { accounts: lookups.accounts.filter(x => Number(x.customer) === 1).map(({ id, name, customer, status }) => ({ id, name, customer, status })), stations: lookups.stations.map(({ id, name, status }) => ({ id, name, status })), ...(lookups.delivery_snapshot && (user.role === 'super_admin' || user.permissions.includes('deliveries.create')) ? { delivery_snapshot: lookups.delivery_snapshot } : {}) },
-      salt: salt.toString('base64'), verifier: verifier.toString('base64'), expires: this.now() + ttlMs };
+      lookups: this.scopedLookups(user, lookups), salt: salt.toString('base64'),
+      verifier: verifier.toString('base64'), expires: this.now() + ttlMs };
     const encrypted = this.crypto.encryptString(JSON.stringify(snapshot));
     this.db.prepare('INSERT INTO offline_identity(key,encrypted,failures,locked_until) VALUES(?,?,0,0) ON CONFLICT(key) DO UPDATE SET encrypted=excluded.encrypted,failures=0,locked_until=0').run(this.key(username), encrypted);
+  }
+  scopedLookups(user, lookups) {
+    const deliveryAllowed = user.role === 'super_admin' || user.permissions.includes('deliveries.create');
+    return {
+      accounts: lookups.accounts.filter(x => Number(x.customer) === 1).map(({ id, name, customer, status }) => ({ id, name, customer, status })),
+      stations: lookups.stations.map(({ id, name, status }) => ({ id, name, status })),
+      ...(deliveryAllowed && lookups.delivery_snapshot ? { delivery_snapshot: lookups.delivery_snapshot } : {}),
+    };
+  }
+  refreshLookups(username, userId, lookups) {
+    const key = this.key(username);
+    const row = this.db.prepare('SELECT encrypted FROM offline_identity WHERE key=?').get(key);
+    if (!row) return;
+    const snapshot = JSON.parse(this.crypto.decryptString(Buffer.from(row.encrypted)));
+    if (snapshot.version !== 1 || String(snapshot.user.id) !== userId || snapshot.expires <= this.now()) return;
+    snapshot.lookups = this.scopedLookups(snapshot.user, lookups);
+    this.db.prepare('UPDATE offline_identity SET encrypted=? WHERE key=?').run(this.crypto.encryptString(JSON.stringify(snapshot)), key);
   }
   authenticate(username, password) {
     if (typeof password !== 'string' || !password || password.length > 128) throw new Error('Offline sign-in failed.');

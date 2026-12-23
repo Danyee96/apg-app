@@ -47,6 +47,18 @@ async function main() {
   assert.equal((await syncPending(queue,userId,deliveryTransport)).stopped,'network');
   assert.equal((await syncPending(queue,userId,deliveryTransport)).synced,1);
   assert.equal(queue.detail(userId,delivery).result.replayed,true);
+  const duplicateShipment = queue.enqueue(userId, 'save_shipment', shipment);
+  const secondDevice = new Outbox(':memory:');
+  const duplicateDelivery = queueDelivery(secondDevice, userId, { dated: '2026-11-20', receiver: 'Duplicate receiver', items: [deliveryItem.id] }, snapshot);
+  assert.equal((await syncPending(queue, userId, linkedTransport, { continuePastConflicts: true })).stopped, 'conflict');
+  assert.equal(queue.detail(userId, duplicateShipment).error.status, 409);
+  assert.match(queue.detail(userId, duplicateShipment).error.message, /already recorded/i);
+  assert.equal((await syncPending(secondDevice, userId, linkedTransport)).stopped, 'conflict');
+  assert.equal(secondDevice.detail(userId, duplicateDelivery).error.status, 409);
+  secondDevice.discardConflicts(userId, [duplicateDelivery]);
+  secondDevice.close();
+  queue.discardConflicts(userId, [duplicateShipment]);
+  assert.equal(queue.detail(userId, duplicateShipment).status, 'discarded');
   console.log(JSON.stringify({ requestId: id, realCustomer, deliveryItem:deliveryItem.id, result: JSON.parse(queue.list(userId)[0].result) }));
   queue.close();
 }

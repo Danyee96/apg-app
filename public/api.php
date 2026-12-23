@@ -186,6 +186,21 @@ try {
   if($truckReport)$result['truck_total']=(int)one('SELECT COALESCE(SUM('.$truckRent.'),0) total FROM '.$from.$where,$args)['total'];response($result);
  }
  if($action==='shipment'&&$method==='GET'){$id=(int)($_GET['id']??0);$s=one('SELECT s.*,st.name station,st.address station_address FROM shipments s LEFT JOIN stations st ON st.id=s.station_id WHERE s.id=?',[$id]);if(!$s)fail('Shipment not found.',404);$s['version']=shipment_version(shipment_snapshot($id));$s['items']=array_map(fn($item)=>goods_item($item,$s['kind']),query('SELECT i.*,a.name customer FROM items i LEFT JOIN accounts a ON a.id=i.account_id WHERE shipment_id=? ORDER BY i.id',[$id]));response($s);}
+ // Offline copies may overlap with shipments saved by another device.
+ $checkOfflineIncoming = static function(string $dated,int $station,string $truck,array $lines): void {
+  $numbers=array_column($lines,'bilty');
+  $marks=implode(',',array_fill(0,count($numbers),'?'));
+  $existing=query("SELECT DISTINCT i.bilty FROM items i JOIN shipments s ON s.id=i.shipment_id
+   WHERE s.kind='incoming' AND s.dated=? AND s.station_id=? AND UPPER(TRIM(s.truck))=UPPER(TRIM(?))
+   AND i.bilty IN ($marks)",[$dated,$station,$truck,...$numbers]);
+  $pending=query("SELECT DISTINCT json_extract(i.value,'$.bilty') bilty
+   FROM incoming_submissions s,json_each(s.payload,'$.items') i WHERE s.status='pending'
+   AND json_extract(s.payload,'$.dated')=? AND CAST(json_extract(s.payload,'$.station_id') AS INTEGER)=?
+   AND UPPER(TRIM(json_extract(s.payload,'$.truck')))=UPPER(TRIM(?))
+   AND json_extract(i.value,'$.bilty') IN ($marks)",[$dated,$station,$truck,...$numbers]);
+  $duplicates=array_unique(array_column([...$existing,...$pending],'bilty'));
+  if($duplicates)throw new RuntimeException('Bilties already recorded for this date, station and truck: '.implode(', ',$duplicates).'.',409);
+ };
  if($action==='save_shipment'&&$method==='POST'){
   // Optional offline operation key. The receipt is stored in the same SQLite
   // transaction as the shipment (or the munshi's approval submission).
@@ -221,12 +236,13 @@ try {
    if(!empty($p['id'])||!empty($p['pending_id']))fail('Operations can submit new incoming goods for approval only.',403);
    $pendingLines=[];foreach($lines as $index=>$line){$classified=goods_item_labels($clean[$index]);$pendingLines[]=[...$line,'goods_category_id'=>$classified['goods_category_id'],'goods_subcategory_id'=>$classified['goods_subcategory_id'],'goods_custom'=>$classified['goods_custom'],'goods_type'=>$classified['goods_type'],'detail'=>$classified['detail']];}
    $payload=['kind'=>'incoming','dated'=>$dated,'station_id'=>$station,'truck'=>$truck,'driver'=>$driver,'driver_mobile'=>text($p,'driver_mobile',30),'driver_cnic'=>text($p,'driver_cnic',30),'challan'=>text($p,'challan',40),'truck_amount'=>text($p,'truck_amount',20),'commission'=>'0','labour_bonus'=>text($p,'labour_bonus',20),'munshi_bonus'=>text($p,'munshi_bonus',20),'remarks'=>text($p,'remarks',500),'items'=>$pendingLines];money($p,'truck_amount');money($p,'labour_bonus');money($p,'munshi_bonus');
-   $result=transaction(function()use($payload,$current,$offlineKey,$offlineHash){if($offlineKey!==null&&($prior=offline_shipment_replay($offlineKey,(int)$current['id'],$offlineHash))!==null)return $prior;run('INSERT INTO incoming_submissions(submitted_by,submitted_name,payload) VALUES(?,?,?)',[$current['id'],$current['username'],json_encode($payload,JSON_THROW_ON_ERROR)]);$id=(int)db()->lastInsertId();audit('submitted','incoming_submission',$id);$result=['id'=>$id,'reference'=>'PENDING-'.$id,'pending'=>true,'warnings'=>[]];if($offlineKey!==null)offline_shipment_remember($offlineKey,(int)$current['id'],$offlineHash,$result);return $result;});
+   $result=transaction(function()use($payload,$current,$offlineKey,$offlineHash,$checkOfflineIncoming){if($offlineKey!==null&&($prior=offline_shipment_replay($offlineKey,(int)$current['id'],$offlineHash))!==null)return $prior;if($offlineKey!==null)$checkOfflineIncoming($payload['dated'],$payload['station_id'],$payload['truck'],$payload['items']);run('INSERT INTO incoming_submissions(submitted_by,submitted_name,payload) VALUES(?,?,?)',[$current['id'],$current['username'],json_encode($payload,JSON_THROW_ON_ERROR)]);$id=(int)db()->lastInsertId();audit('submitted','incoming_submission',$id);$result=['id'=>$id,'reference'=>'PENDING-'.$id,'pending'=>true,'warnings'=>[]];if($offlineKey!==null)offline_shipment_remember($offlineKey,(int)$current['id'],$offlineHash,$result);return $result;});
    response($result,201);
   }
   if(!empty($p['pending_id'])&&($current['role']!=='super_admin'||$kind!=='incoming'||!empty($p['id'])))fail('Only the super admin can approve incoming goods.',403);
-  $result=transaction(function()use($p,$kind,$dated,$station,$truck,$driver,$clean,$offlineKey,$offlineHash,$current,$warnings){
+  $result=transaction(function()use($p,$kind,$dated,$station,$truck,$driver,$clean,$offlineKey,$offlineHash,$current,$warnings,$checkOfflineIncoming){
    if($offlineKey!==null&&($prior=offline_shipment_replay($offlineKey,(int)$current['id'],$offlineHash))!==null)return $prior;
+   if($offlineKey!==null&&$kind==='incoming')$checkOfflineIncoming($dated,$station,$truck,$clean);
    if(!empty($p['pending_id'])){$submission=one("SELECT payload FROM incoming_submissions WHERE id=? AND status='pending'",[(int)$p['pending_id']]);if(!$submission)throw new RuntimeException('This submission was already approved or is unavailable.',409);if(isset($p['pending_version'])&&!hash_equals(shipment_version([$submission['payload']]),(string)$p['pending_version']))throw new RuntimeException('This submission changed. Reopen it before approving.',409);}
    if(!empty($p['id'])){
     $id=filter_var($p['id'],FILTER_VALIDATE_INT);if(!$id)throw new InvalidArgumentException('Invalid shipment identifier.');

@@ -35,3 +35,23 @@ test('unverified success and expired authentication remain queued', async () => 
   assert.equal(q.list('u')[0].status, 'pending');
   q.close();
 });
+
+test('desktop sync collects conflicts, posts independent entries, and retains discarded history', async () => {
+  const queue = new Outbox(':memory:');
+  const first = queue.enqueue('owner', 'shipment', { number: 1 });
+  const second = queue.enqueue('owner', 'shipment', { number: 2 });
+  const third = queue.enqueue('owner', 'shipment', { number: 3 });
+  const result = await syncPending(queue, 'owner', async operation => operation.id === second
+    ? { status: 201, operationId: operation.id, committed: true }
+    : { status: 409, message: 'Already recorded' }, { continuePastConflicts: true });
+  assert.deepEqual(result, { synced: 1, stopped: 'conflict' });
+  assert.throws(() => queue.discardConflicts('other', [first]), /unresolved conflicts/);
+  assert.throws(() => queue.discardConflicts('owner', [first, second]), /unresolved conflicts/);
+  assert.equal(queue.detail('owner', first).status, 'conflict');
+  queue.discardConflicts('owner', [first, third]);
+  assert.deepEqual(queue.list('owner').map(row => row.status), ['discarded', 'synced', 'discarded']);
+  assert.equal(queue.detail('owner', third).error.message, 'Already recorded');
+  assert.throws(() => queue.retryConflict('owner', third), /conflicting entries/);
+  assert.equal(queue.claim('owner', true), null);
+  queue.close();
+});

@@ -1,6 +1,10 @@
 # Windows offline application: implementation requirements
 
-Status: design only. There is no offline Windows app, installer, sync service, or automatic-update release pipeline in this repository yet. Do not distribute a website wrapper as an offline-capable app.
+The Windows preview supports offline incoming goods and standard deliveries. It queues uploads and refreshes its cached lookups and pending bilties when connected.
+
+Build the unsigned x64 preview installer from the repository root with `bash windows/installer/build.sh`. It requires Node.js, NSIS (`makensis`), curl, unzip and shasum. The installer is written to `releases/windows/` and creates a per-user desktop shortcut. Local queues and cached data are stored separately from the installed application.
+
+The following requirements are for the production release, including code signing, in-app updates and Windows installation testing.
 
 ## Existing application
 

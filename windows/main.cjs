@@ -56,7 +56,7 @@ ipcMain.handle('login', async (_event, username, password) => {
       if (identity) identity.provision(username, password, result.profile, lookups);
     }
   }
-  principal = { id: result.userId, expires: null };
+  principal = { id: result.userId, username, expires: null };
   autoSync.start();
   return { userId: result.userId, name: result.profile.full_name || result.profile.username, offline: false };
 });
@@ -64,7 +64,7 @@ ipcMain.handle('login-offline', (_event, username, password) => {
   if (!identity) throw new Error('Offline sign-in is unavailable on this device.');
   autoSync.stop(); api.clear(); principal = null; lookups = null; canCreateIncoming = false; canCreateDelivery = false;
   const result = identity.authenticate(username, password);
-  principal = { id: String(result.user.id), expires: result.expires };
+  principal = { id: String(result.user.id), username, expires: result.expires };
   lookups = result.lookups;
   canCreateIncoming = result.user.role === 'super_admin' || result.user.permissions.includes('incoming.create');
   canCreateDelivery = result.user.role === 'super_admin' || result.user.permissions.includes('deliveries.create');
@@ -79,6 +79,7 @@ ipcMain.handle('reconnect', async (_event, username, password) => {
   if (!canCreateIncoming && !canCreateDelivery) { lookups = null; if (identity) identity.remove(username); }
   else if (identity && lookups) identity.provision(username, password, result.profile, lookups);
   principal.expires = null;
+  principal.revision = undefined;
   // Keep the local principal and current form intact. The server rechecks the
   // current account permissions whenever a queued operation is submitted.
   autoSync.start();
@@ -98,6 +99,12 @@ ipcMain.handle('queue-delivery', (_event, input) => {
 ipcMain.handle('entry-detail', (_event, id) => {
   if (typeof id !== 'string' || id.length > 100) throw new Error('Invalid entry.');
   return queue.detail(activeUser(), id);
+});
+ipcMain.handle('discard-conflicts', (_event, ids) => {
+  const userId = activeUser();
+  if (syncing) throw new Error('Wait for sync to finish.');
+  queue.discardConflicts(userId, ids);
+  if (api.userId === userId) autoSync.start();
 });
 ipcMain.handle('retry-entry', (_event, id) => {
   if (syncing) throw new Error('Wait for sync to finish.');
@@ -126,7 +133,30 @@ async function runSync() {
   if (api.userId !== userId) throw new Error('Sign in online to sync.');
   if (syncing) throw new Error('Sync is already running.');
   syncing = true;
-  try { return await syncPending(queue, userId, incomingTransport((action, payload) => api.requestForUser(userId, action, payload), id => queue.resolveCustomer(userId, id))); }
+  try {
+    const owner = principal;
+    const request = (action, payload, params) => api.requestForUser(userId, action, payload, params);
+    const result = await syncPending(queue, userId, incomingTransport(request, id => queue.resolveCustomer(userId, id)), { continuePastConflicts: true });
+    if (owner === principal && ['empty-or-blocked', 'conflict'].includes(result.stopped) && (canCreateIncoming || canCreateDelivery)) {
+      const changes = await request('workspace_changes');
+      if (changes.status === 401) return { ...result, stopped: 'authentication' };
+      const revision = changes.body?.revision;
+      if (changes.status === 200 && Number.isSafeInteger(revision) && revision !== owner.revision) {
+        const refs = await request('lookups');
+        if (refs.status !== 200 || !Array.isArray(refs.body?.stations) || !Array.isArray(refs.body?.accounts)) throw new Error('Unable to refresh workspace data.');
+        const snapshot = canCreateDelivery ? await downloadPendingBilties(request) : null;
+        const after = await request('workspace_changes');
+        if (after.status !== 200 || after.body?.revision !== revision || (snapshot && snapshot.revision !== revision)) throw new Error('Workspace changed during refresh.');
+        if (principal === owner) {
+          const refreshed = { ...refs.body, delivery_snapshot: snapshot };
+          identity?.refreshLookups(owner.username, userId, refreshed);
+          lookups = refreshed;
+          owner.revision = revision;
+        }
+      }
+    }
+    return result;
+  }
   finally { syncing = false; }
 }
 ipcMain.handle('sync', runSync);

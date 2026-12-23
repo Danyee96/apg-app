@@ -3,12 +3,13 @@
 // A transport must send the operation UUID and authenticated user's session to
 // a server endpoint that applies the operation and records the UUID atomically.
 // This runner deliberately has no production endpoint until that contract exists.
-async function syncPending(queue, userId, send) {
+async function syncPending(queue, userId, send, { continuePastConflicts = false } = {}) {
   let synced = 0;
   for (;;) {
-    const operation = queue.claim(userId);
+    const operation = queue.claim(userId, continuePastConflicts);
     if (!operation) {
-      const blocked = queue.list(userId).find(row => row.status !== 'synced');
+      const rows = queue.list(userId);
+      const blocked = rows.find(row => row.status === 'conflict') || rows.find(row => row.status === 'sending');
       return { synced, stopped: blocked?.status === 'conflict' ? 'conflict' : blocked?.status === 'sending' ? 'sending' : 'empty-or-blocked' };
     }
     let response;
@@ -29,6 +30,7 @@ async function syncPending(queue, userId, send) {
     }
     if ([400, 403, 404, 409, 422].includes(response.status)) {
       queue.finish(userId, operation.id, 'conflict', { status: response.status, message: String(response.message ?? 'Operation needs review.') });
+      if (continuePastConflicts) continue;
       return { synced, stopped: 'conflict' };
     }
     queue.finish(userId, operation.id, 'pending');

@@ -18,6 +18,9 @@ class Outbox {
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0, result TEXT, error TEXT
       );
+      CREATE TABLE IF NOT EXISTS outbox_discarded (
+        id TEXT PRIMARY KEY REFERENCES outbox(id), discarded_at TEXT NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS outbox_user_status ON outbox(user_id,status,created_at,id);`);
   }
 
@@ -47,12 +50,14 @@ class Outbox {
 
   // Only replay the signed-in user's operations. A network failure must not
   // cause a new ID to be issued for an existing operation.
-  claim(userId) {
+  claim(userId, continuePastConflicts = false) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       // Preserve insertion order even when several entries share a timestamp.
       // An unresolved conflict stops later operations, which may depend on it.
-      const row = this.db.prepare("SELECT * FROM outbox WHERE user_id=? AND status!='synced' ORDER BY rowid LIMIT 1").get(userId);
+      const row = this.db.prepare(`SELECT * FROM outbox WHERE user_id=? AND status!='synced'
+        AND NOT EXISTS(SELECT 1 FROM outbox_discarded WHERE id=outbox.id)
+        AND (?=0 OR status!='conflict') ORDER BY rowid LIMIT 1`).get(userId, Number(continuePastConflicts));
       if (row && row.status !== 'pending') {
         this.db.exec('COMMIT');
         return null;
@@ -78,11 +83,12 @@ class Outbox {
   }
 
   list(userId) {
-    return this.db.prepare('SELECT id,action,status,created_at,updated_at,attempts,result,error FROM outbox WHERE user_id=? ORDER BY rowid').all(userId);
+    return this.db.prepare(`SELECT id,action,CASE WHEN EXISTS(SELECT 1 FROM outbox_discarded WHERE id=outbox.id)
+      THEN 'discarded' ELSE status END status,created_at,updated_at,attempts,result,error FROM outbox WHERE user_id=? ORDER BY rowid`).all(userId);
   }
 
   detail(userId, id) {
-    const row = this.db.prepare('SELECT id,action,payload,status,created_at,updated_at,attempts,result,error FROM outbox WHERE user_id=? AND id=?').get(userId, id);
+    const row = this.db.prepare("SELECT id,action,payload,CASE WHEN EXISTS(SELECT 1 FROM outbox_discarded WHERE id=outbox.id) THEN 'discarded' ELSE status END status,created_at,updated_at,attempts,result,error FROM outbox WHERE user_id=? AND id=?").get(userId, id);
     if (!row) throw new Error('Queued entry not found.');
     return { ...row, payload: JSON.parse(row.payload), result: row.result ? JSON.parse(row.result) : null, error: row.error ? JSON.parse(row.error) : null };
   }
@@ -98,9 +104,22 @@ class Outbox {
   retryConflict(userId, id) {
     // Preserve the exact operation and UUID: a previous response may have
     // been lost after the server committed it. Never create a replacement.
-    const changed = this.db.prepare("UPDATE outbox SET status='pending',error=NULL,updated_at=? WHERE user_id=? AND id=? AND status='conflict'")
+    const changed = this.db.prepare("UPDATE outbox SET status='pending',error=NULL,updated_at=? WHERE user_id=? AND id=? AND status='conflict' AND NOT EXISTS(SELECT 1 FROM outbox_discarded WHERE id=outbox.id)")
       .run(new Date().toISOString(), userId, id);
     if (changed.changes !== 1) throw new Error('Only your conflicting entries can be retried.');
+  }
+
+  discardConflicts(userId, ids) {
+    if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || id.length > 100)) throw new Error('Select conflicting entries to discard.');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const discard = this.db.prepare(`INSERT OR IGNORE INTO outbox_discarded(id,discarded_at)
+        SELECT id,? FROM outbox WHERE user_id=? AND id=? AND status='conflict'`);
+      for (const id of new Set(ids)) {
+        if (discard.run(new Date().toISOString(), userId, id).changes !== 1) throw new Error('Only your unresolved conflicts can be discarded.');
+      }
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 
   updateUnsent(userId, id, action, payload) {

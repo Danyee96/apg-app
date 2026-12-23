@@ -6,15 +6,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: apg-windows-preview
   cancel-in-progress: true
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,12 +27,69 @@ jobs:
       - name: Install NSIS
         run: sudo apt-get update && sudo apt-get install -y nsis
       - name: Build installer
+        id: build
         env:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           version="0.0.$((100 + RUN_NUMBER))"
-          echo "APG_WINDOWS_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           APG_WINDOWS_VERSION="$version" bash windows/installer/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apg-windows-installer
+          path: releases/windows/*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  windows-smoke:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apg-windows-installer
+          path: installer
+      - name: Install, start, and reinstall while preserving user data
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem installer -Filter *.exe -File | Select-Object -First 1).FullName
+          $app = Join-Path $env:LOCALAPPDATA 'Programs/APG Desktop Preview/electron.exe'
+          function Install-Apg {
+            $setup = Start-Process -FilePath $installer -PassThru -Wait
+            if ($setup.ExitCode -ne 0 -or !(Test-Path $app)) { throw 'APG install failed.' }
+          }
+          Install-Apg
+          $process = Start-Process -FilePath $app -PassThru
+          try {
+            $queue = Join-Path $env:APPDATA 'apg-desktop-development/offline-queue.sqlite'
+            for ($i = 0; $i -lt 30 -and !(Test-Path $queue); $i++) { Start-Sleep -Seconds 1 }
+            if (!(Test-Path $queue) -or $process.HasExited) { throw 'APG failed to start its offline store.' }
+          } finally {
+            if (!$process.HasExited) {
+              $process.CloseMainWindow() | Out-Null
+              if (!$process.WaitForExit(10000)) { Stop-Process -Id $process.Id -Force }
+            }
+          }
+          $before = (Get-FileHash $queue).Hash
+          Install-Apg
+          if (!(Test-Path $queue) -or (Get-FileHash $queue).Hash -ne $before) { throw 'Reinstall changed the offline queue.' }
+
+  publish:
+    needs: [build, windows-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      APG_WINDOWS_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: apg-windows-installer
+          path: releases/windows
       - name: Sign the update manifest
         env:
           APG_WINDOWS_UPDATE_SIGNING_KEY: ${{ secrets.APG_WINDOWS_UPDATE_SIGNING_KEY }}

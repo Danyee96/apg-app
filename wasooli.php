@@ -112,12 +112,21 @@ function wasooli_incoming_balances(array $accounts): array {
  }
  return $balances;
 }
-function wasooli_list(array $p): array {
+function wasooli_list(array $p,?array $selected=null): array {
  $search=text($p,'search',120);$area=text($p,'area',100);$where=" WHERE a.customer=1 AND a.status='A'";$args=[];
  if($search!==''){$pattern='%'.str_replace(['\\','%','_'],['\\\\','\\%','\\_'],$search).'%';$where.=" AND (a.name LIKE ? ESCAPE '\\' OR a.id LIKE ? ESCAPE '\\' OR a.area LIKE ? ESCAPE '\\' OR a.mobile LIKE ? ESCAPE '\\' OR a.phone LIKE ? ESCAPE '\\' OR a.mobile2 LIKE ? ESCAPE '\\' OR a.phone2 LIKE ? ESCAPE '\\')";array_push($args,...array_fill(0,7,$pattern));}
  if($area!==''){$where.=' AND a.area=?';$args[]=$area;}
  $sort=match(text($p,'sort',20)){'area'=>"COALESCE(a.area,'') COLLATE NOCASE,a.name COLLATE NOCASE,a.id",'number'=>'a.id',default=>'a.name COLLATE NOCASE,a.id'};
- $customers=query('SELECT a.id,a.name,a.area,a.address,a.mobile,a.phone FROM accounts a'.$where.' ORDER BY '.$sort,$args);$ids=array_column($customers,'id');$byAccount=[];
+ $customerFields='SELECT a.id,a.name,a.area,a.address,a.mobile,a.phone FROM accounts a';
+ if($selected===null)$customers=query($customerFields.$where.' ORDER BY '.$sort,$args);
+ else{
+  $customers=[];
+  foreach(array_chunk($selected,500) as $chunk){
+   $marks=implode(',',array_fill(0,count($chunk),'?'));
+   $customers=array_merge($customers,query($customerFields." WHERE a.customer=1 AND a.status='A' AND a.id IN ($marks)",$chunk));
+  }
+ }
+ $ids=array_column($customers,'id');$byAccount=[];
  // Chunk to stay below SQLite parameter limits for large customer directories.
  foreach(array_chunk($ids,500) as $chunk)foreach(wasooli_debts($chunk) as $line){$sum=(int)$line['bilty_balance']+(int)$line['loading_balance']+(int)$line['suzuki_balance']+(int)$line['legacy_balance'];$id=$line['account_id'];$byAccount[$id]??=['outstanding'=>0,'bilty_balance'=>0,'loading_balance'=>0,'suzuki_balance'=>0,'legacy_balance'=>0,'credit'=>0,'bilties'=>0];$byAccount[$id]['credit']+=(int)$line['bilty_credit'];if($sum<=0)continue;foreach(['bilty_balance','loading_balance','suzuki_balance','legacy_balance'] as $key)$byAccount[$id][$key]+=(int)$line[$key];$byAccount[$id]['outstanding']+=$sum;$byAccount[$id]['bilties']++;}
  $advanceBalances=[];
@@ -129,11 +138,19 @@ function wasooli_list(array $p): array {
  foreach($customers as $row){
   $balance=$byAccount[$row['id']]??array_fill_keys(['outstanding','bilty_balance','loading_balance','suzuki_balance','legacy_balance','credit','bilties'],0);
   $advance=$advanceBalances[$row['id']]??0;
-  if($balance['outstanding']>0||$advance>0)$rows[]=$row+$balance+['advance_credit'=>$advance];
+  if($selected!==null||$balance['outstanding']>0||$advance>0)$rows[]=$row+$balance+['advance_credit'=>$advance];
  }
  $total=count($rows);$page=max(0,min(max(0,(int)ceil($total/30)-1),(int)($p['page']??0)));
- $pageRows=array_slice($rows,$page*30,30);$incoming=wasooli_incoming_balances(array_column($pageRows,'id'));foreach($pageRows as &$row)$row['incoming_balance']=$incoming[$row['id']]??0;unset($row);
+ $pageRows=$selected===null?array_slice($rows,$page*30,30):$rows;$incoming=wasooli_incoming_balances(array_column($pageRows,'id'));$pendingCounts=[];
+ if($pageRows){
+  $marks=implode(',',array_fill(0,count($pageRows),'?'));
+  $pendingCounts=array_column(query("SELECT json_extract(payload,'$.account_id') account_id,COUNT(*) n FROM munshi_submissions WHERE kind='wasooli' AND status='pending' AND json_extract(payload,'$.account_id') IN ($marks) GROUP BY account_id",array_column($pageRows,'id')),'n','account_id');
+ }
+ foreach($pageRows as &$row){$row['incoming_balance']=$incoming[$row['id']]??0;$row['pending_collections']=(int)($pendingCounts[$row['id']]??0);}unset($row);
  return ['rows'=>$pageRows,'total'=>$total,'page'=>$page,'page_size'=>30,'areas'=>query("SELECT DISTINCT area FROM accounts WHERE customer=1 AND status='A' AND TRIM(COALESCE(area,''))<>'' ORDER BY area COLLATE NOCASE")];
+}
+function wasooli_pending_customer(string $account): ?array {
+ return one("SELECT id,submitted_by,amount FROM munshi_submissions WHERE kind='wasooli' AND status='pending' AND json_extract(payload,'$.account_id')=? ORDER BY id LIMIT 1",[$account]);
 }
 function wasooli_details(string $account,array $user,int $page=0): array {
  $customer=wasooli_customer($account);$all=wasooli_debts([$account]);$dues=delivery_customer_dues(['account_ids'=>[$account]]);$summary=$dues['customers'][0];$unpaid=[];$totals=['bilty_balance'=>0,'loading_balance'=>0,'suzuki_balance'=>0,'legacy_balance'=>0];
@@ -148,13 +165,13 @@ function wasooli_details(string $account,array $user,int $page=0): array {
  $last=one('SELECT l.delivery_id FROM delivery_unified_lines l WHERE l.account_id=? ORDER BY l.delivery_id DESC LIMIT 1',[$account]);$operators=[];if($user['role']==='super_admin'){foreach(query("SELECT id,username,full_name FROM users WHERE role='operations' AND active=1 ORDER BY full_name,username") as $operator){$operator['period_token']=operator_cash_token((int)$operator['id']);$operators[]=$operator;}}else $operators[]=['id'=>$user['id'],'username'=>$user['username'],'full_name'=>$user['full_name'],'period_token'=>operator_cash_token((int)$user['id'])];
  $discountHistory=query('SELECT c.dated,w.amount,d.reference,l.bilty,c.actor_id,u.username FROM wasooli_discounts w JOIN wasooli_collections c ON c.id=w.collection_id JOIN delivery_items di ON di.id=w.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN delivery_unified_lines l ON l.delivery_item_id=di.id JOIN users u ON u.id=c.actor_id WHERE c.account_id=? ORDER BY w.id DESC LIMIT 30',[$account]);
  $serviceHistory=query("SELECT c.dated,w.amount,d.reference,l.bilty,c.actor_id,u.username,w.category FROM wasooli_service_discounts w JOIN wasooli_collections c ON c.id=w.collection_id JOIN delivery_items di ON di.id=w.delivery_item_id JOIN deliveries d ON d.id=di.delivery_id JOIN delivery_unified_lines l ON l.delivery_item_id=di.id JOIN users u ON u.id=c.actor_id WHERE c.account_id=? ORDER BY w.id DESC LIMIT 30",[$account]);$discountHistory=array_merge($discountHistory,$serviceHistory);usort($discountHistory,fn($a,$b)=>strcmp($b['dated'],$a['dated']));
- return ['customer'=>$customer,'advances'=>$advances,'advance_allocations'=>customer_advance_history($account),'summary'=>$summary,'balance_version'=>shipment_version($all),'debts'=>$rows,'debt_total'=>$count,'debt_page'=>$page,'history'=>$history,'discount_history'=>$discountHistory,'has_delivery'=>(bool)$last,'operators'=>$operators,'cash_accounts'=>query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id")];
+ return ['customer'=>$customer,'advances'=>$advances,'advance_allocations'=>customer_advance_history($account),'summary'=>$summary,'balance_version'=>shipment_version($all),'debts'=>$rows,'debt_total'=>$count,'debt_page'=>$page,'history'=>$history,'discount_history'=>$discountHistory,'has_delivery'=>(bool)$last,'pending_collection'=>wasooli_pending_customer($account),'operators'=>$operators,'cash_accounts'=>query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id")];
 }
 function wasooli_save(array $p,array $actor,bool $insideTransaction=false): array {
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid collection request key.');$hash=shipment_version($p);
  $save=function()use($p,$actor,$key,$hash){
   $existing=one('SELECT * FROM wasooli_collections WHERE request_key=?',[$key]);if($existing){if((int)$existing['actor_id']!==(int)$actor['id']||!hash_equals($existing['request_hash'],$hash))throw new RuntimeException('This collection request was already used for different values.',409);return ['id'=>$existing['id'],'amount'=>$existing['amount'],'replayed'=>true];}
-  $customer=wasooli_customer(text($p,'account_id',40,true));if($customer['status']!=='A')throw new InvalidArgumentException('Choose an active customer.');$owner=$actor['role']==='super_admin'?$actor:operator_cash_owner($actor,['operator_id'=>(int)($p['operator_id']??0)]);if(!$owner||empty($owner['active'])||!in_array($owner['role'],['operations','super_admin'],true))throw new InvalidArgumentException('Choose an active munshi.');
+  $customer=wasooli_customer(text($p,'account_id',40,true));if($actor['role']==='super_admin'&&wasooli_pending_customer($customer['id']))throw new RuntimeException('This customer has a collection awaiting approval. Resolve it before receiving another payment.',409);if($customer['status']!=='A')throw new InvalidArgumentException('Choose an active customer.');$owner=$actor['role']==='super_admin'?$actor:operator_cash_owner($actor,['operator_id'=>(int)($p['operator_id']??0)]);if(!$owner||empty($owner['active'])||!in_array($owner['role'],['operations','super_admin'],true))throw new InvalidArgumentException('Choose an active munshi.');
   if($actor['role']!=='super_admin'&&!hash_equals(operator_cash_token((int)$owner['id']),text($p,'period_token',100,true)))throw new RuntimeException('The munshi ledger was cleared. Refresh before collecting.',409);
   $separate=array_key_exists('delivery_received',$p)||array_key_exists('loading_received',$p)||array_key_exists('suzuki_received',$p);$amount=$separate?money($p,'delivery_received')+money($p,'loading_received')+money($p,'suzuki_received')+money($p,'legacy_received'):money($p,'amount');if(!$amount)throw new InvalidArgumentException('Enter an amount greater than zero.');$dated=day($p);if($dated>date('Y-m-d'))throw new InvalidArgumentException('Collection date cannot be in the future.');$cash=text($p,'cash_account_id',40,true);if(!one("SELECT id FROM accounts WHERE id=? AND status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%')",[$cash]))throw new InvalidArgumentException('Choose an active cash or bank account.');
   $debts=wasooli_debts([$customer['id']]);if(!hash_equals(shipment_version($debts),text($p,'balance_version',128,true)))throw new RuntimeException('Customer balances changed. Refresh before collecting.',409);
@@ -267,6 +284,12 @@ function wasooli_correct_collection(array $p,array $admin): array {
 }
 function wasooli_routes(string $action,string $method,array $p,array $user): void {
  if($action==='wasooli_customers'&&$method==='GET')response(wasooli_list($_GET));
+ if($action==='wasooli_selected'&&$method==='POST'){
+  $ids=$p['ids']??[];
+  if(!is_array($ids)||!array_is_list($ids))fail('Invalid customer selection.');
+  $ids=array_values(array_unique(array_map(fn($id)=>text(['id'=>$id],'id',40,true),$ids)));
+  response(wasooli_list([],$ids));
+ }
  if($action==='wasooli_customer'&&$method==='GET')response(wasooli_details(text($_GET,'account_id',40,true),$user,max(0,(int)($_GET['page']??0))));
  if($action==='wasooli_collect'&&$method==='POST')response($user['role']==='operations'?munshi_submit('wasooli',$p,$user):wasooli_save($p,$user),201);
  if($action==='edit_wasooli_collection'&&$method==='POST')response(wasooli_correct_collection($p,$user),201);
@@ -299,6 +322,19 @@ function munshi_post_submission(string $kind,array $p,array $owner): array {
   'booking_receipt'=>booking_receive_driver_cash($p,$owner,true)
  };
 }
+function wasooli_duplicate_submission(array $payload,int $owner,string $status,?int $beforeId=null): ?array {
+ $signature=function(array $values): string {
+  unset($values['request_key'],$values['period_token'],$values['operator_id']);
+  ksort($values);
+  return shipment_version($values);
+ };
+ $expected=$signature($payload);
+ foreach(query("SELECT s.id,s.payload,s.amount,(SELECT r.before_payload FROM approval_revisions r WHERE r.kind='wasooli' AND r.submission_id=s.id ORDER BY r.id LIMIT 1) original_payload FROM munshi_submissions s WHERE s.kind='wasooli' AND s.submitted_by=? AND s.status=? AND json_extract(s.payload,'$.account_id')=? ORDER BY s.id",[$owner,$status,$payload['account_id']??'']) as $candidate){
+  if($beforeId!==null&&(int)$candidate['id']>=$beforeId)continue;
+  foreach([$candidate['payload'],$candidate['original_payload']] as $candidatePayload)if($candidatePayload!==null&&hash_equals($expected,$signature(json_decode($candidatePayload,true,64,JSON_THROW_ON_ERROR))))return $candidate;
+ }
+ return null;
+}
 function munshi_submit(string $kind,array $p,array $user,bool $insideTransaction=false,?int $deliveryId=null): array {
  if($user['role']!=='operations')fail('Only a Munshi can submit this entry.',403);
  operator_cash_owner($user,$p);
@@ -311,6 +347,11 @@ function munshi_submit(string $kind,array $p,array $user,bool $insideTransaction
    if($prior['status']==='discarded')throw new RuntimeException('This entry was discarded. Submit a new entry.',409);
    if($prior['status']==='approved')return [...json_decode($prior['result_json'],true),'pending'=>false,'status'=>'approved','replayed'=>true];
    return ['id'=>$prior['id'],'pending'=>true,'amount'=>$prior['amount'],'status'=>'pending','replayed'=>true];
+  }
+  if($kind==='wasooli'){
+   if($duplicate=wasooli_duplicate_submission($p,(int)$user['id'],'pending'))return ['id'=>$duplicate['id'],'pending'=>true,'amount'=>$duplicate['amount'],'replayed'=>true];
+   if(wasooli_duplicate_submission($p,(int)$user['id'],'approved'))throw new RuntimeException('This Wasooli collection was already approved. Refresh the customer balance.',409);
+   if(wasooli_pending_customer(text($p,'account_id',40,true)))throw new RuntimeException('This customer has a collection awaiting approval. Resolve it before receiving another payment.',409);
   }
   // Exercise the normal posting validations and roll back all provisional writes.
   run('SAVEPOINT validate_submission');
@@ -327,7 +368,7 @@ function munshi_approval_rows(array $user,string $kind=''): array {
  $args=[];$where="s.status='pending'";
  if($user['role']!=='super_admin'){$where.=' AND s.submitted_by=?';$args[]=$user['id'];}
  if($kind!==''){$where.=' AND s.kind=?';$args[]=$kind;}
- $rows=query("SELECT s.id,s.kind,s.submitted_name,s.submitted_at,s.amount,s.payload,s.status,a.name customer FROM munshi_submissions s LEFT JOIN accounts a ON a.id=json_extract(s.payload,'$.account_id') WHERE $where ORDER BY s.id DESC",$args);
+ $rows=query("SELECT s.id,s.kind,s.submitted_by,s.submitted_name,s.submitted_at,s.amount,s.payload,s.status,a.name customer FROM munshi_submissions s LEFT JOIN accounts a ON a.id=json_extract(s.payload,'$.account_id') WHERE $where ORDER BY s.id DESC",$args);
  foreach($rows as &$row){
   $p=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
   $row['dated']=$p['dated'];$row['title']=match($row['kind']){
@@ -336,6 +377,11 @@ function munshi_approval_rows(array $user,string $kind=''): array {
    'booking_receipt'=>'BD-'.($p['id']??''),
    default=>$row['customer']??(($p['expense_type']??'')==='labour_advance'?'Labour advance · '.($p['labour_name']??''):($p['title']??''))
   };
+  if($row['kind']==='wasooli'){
+   $duplicate=wasooli_duplicate_submission($p,(int)$row['submitted_by'],'approved');
+   if($duplicate){$row['duplicate_of']=$duplicate['id'];$row['duplicate_status']='approved';}
+   elseif($duplicate=wasooli_duplicate_submission($p,(int)$row['submitted_by'],'pending',(int)$row['id'])){$row['duplicate_of']=$duplicate['id'];$row['duplicate_status']='pending';}
+  }
   $row['version']=munshi_submission_version($row);unset($row['payload'],$row['status']);
  }unset($row);
  return $rows;
@@ -373,6 +419,21 @@ function munshi_approval_routes(string $action,string $method,array $p,array $us
   if(str_starts_with($row['kind'],'booking_'))$row['stations']=query("SELECT id,name FROM stations WHERE status='A' ORDER BY name");
   if($row['kind']==='booking_receipt')$row['dispatch']=one('SELECT d.* FROM '.booking_dispatch_balances_sql().' WHERE d.id=?',[(int)$row['payload']['id']]);
   response($row);
+ }
+ if($action==='discard_duplicate_wasooli'&&$method==='POST'){
+  $count=transaction(function()use($p,$user){
+   $entries=$p['entries']??[];
+   if(!is_array($entries)||!$entries)throw new InvalidArgumentException('Choose duplicate entries to discard.');
+   usort($entries,fn($a,$b)=>(int)$a['id']<=>(int)$b['id']);
+   foreach($entries as $entry){
+    $id=(int)($entry['id']??0);$row=one("SELECT * FROM munshi_submissions WHERE id=? AND kind='wasooli' AND status='pending'",[$id]);
+    if(!$row||!hash_equals(munshi_submission_version($row),(string)($entry['version']??'')))throw new RuntimeException('The duplicate list changed. Refresh and review again.',409);
+    $payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);$owner=(int)$row['submitted_by'];
+    if(!wasooli_duplicate_submission($payload,$owner,'approved')&&!wasooli_duplicate_submission($payload,$owner,'pending',$id))throw new RuntimeException('The duplicate list changed. Refresh and review again.',409);
+    run("UPDATE munshi_submissions SET status='discarded',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=?",[$user['id'],$id]);audit('discarded duplicate','munshi_submission',$id);
+   }
+   return count($entries);
+  });response(['discarded'=>$count]);
  }
  if($action==='discard_munshi_submission'&&$method==='POST'){
   transaction(function()use($p,$user){
@@ -462,6 +523,8 @@ function munshi_approve(array $p,array $user,bool $insideTransaction=false): arr
    $original=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
    if(isset($p['version'])&&!hash_equals(munshi_submission_version($row),(string)$p['version']))throw new RuntimeException('This submission changed. Review the updated entry.',409);
    $values=munshi_approval_values($row,$original,$p,$owner);
+   if($row['kind']==='wasooli'&&($duplicate=wasooli_duplicate_submission($values,(int)$owner['id'],'approved')))throw new RuntimeException('This collection was already approved as Wasooli #'.$duplicate['id'].'. Discard the duplicate.',409);
+   if($row['kind']==='wasooli'&&($duplicate=wasooli_duplicate_submission($values,(int)$owner['id'],'pending',$id)))throw new RuntimeException('This collection duplicates pending Wasooli #'.$duplicate['id'].'. Review the original entry.',409);
    $result=munshi_post_submission($row['kind'],$values,$owner);
    if($row['kind']==='expense'&&!empty($original['linked_delivery_id']))run('INSERT INTO delivery_expenses(delivery_id,operator_entry_id) VALUES(?,?)',[$original['linked_delivery_id'],$result['id']]);
    run("UPDATE munshi_submissions SET status='approved',approved_by=?,approved_at=CURRENT_TIMESTAMP,approved_payload=?,result_id=?,result_json=? WHERE id=?",[$user['id'],json_encode($p,JSON_THROW_ON_ERROR),$result['id'],json_encode($result,JSON_THROW_ON_ERROR),$id]);

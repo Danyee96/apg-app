@@ -22,6 +22,24 @@ def check(base,database,password):
  details=ops.call('wasooli_customer',params={'account_id':customer});pay={'request_key':str(uuid.uuid4()),'account_id':customer,'operator_id':owner,'period_token':details['operators'][0]['period_token'],'balance_version':details['balance_version'],'delivery_received':'600','delivery_discount':'100','loading_received':'20','loading_discount':'10','suzuki_received':'30','suzuki_discount':'20','dated':today,'cash_account_id':cash}
  before=admin.call('ledger',params={'account_id':cash})['closing']
  pending=ops.call('wasooli_collect',pay,status=201);assert pending['pending'] and pending['amount']==65000;assert ops.call('wasooli_collect',pay,status=201)['replayed']
+ duplicate=ops.call('wasooli_collect',{**pay,'request_key':str(uuid.uuid4())},status=201);assert duplicate['id']==pending['id'] and duplicate['replayed']
+ ops.call('wasooli_collect',{**pay,'request_key':str(uuid.uuid4()),'delivery_received':'500'},status=409)
+ admin.call('wasooli_collect',{**pay,'request_key':str(uuid.uuid4())},status=409)
+ assert ops.call('wasooli_selected',{'ids':[customer]})['rows'][0]['pending_collections']==1
+ assert 'revision' in ops.call('workspace_changes',params={'scope':'wasooli'})
+ # Older clients created multiple pending copies with different request keys.
+ with sqlite3.connect(database) as dupdb:
+  legacy_ids=[]
+  for i in range(2):
+   repeated={**pay,'request_key':str(uuid.uuid4())}
+   legacy_ids.append(dupdb.execute("INSERT INTO munshi_submissions(kind,submitted_by,submitted_name,request_key,request_hash,payload,amount) VALUES('wasooli',?,?,?,?,?,?)",(owner,'discount-munshi',repeated['request_key'],'legacy-pending',json.dumps(repeated),65000)).lastrowid)
+ copies=[row for row in admin.call('approvals')['rows'] if row['id'] in legacy_ids and row['kind']=='wasooli']
+ assert len(copies)==2 and all(row['duplicate_of']==pending['id'] and row['duplicate_status']=='pending' for row in copies)
+ admin.call('approve_munshi_submission',{'id':copies[0]['id'],'version':copies[0]['version']},status=409)
+ assert admin.call('discard_duplicate_wasooli',{'entries':[{'id':row['id'],'version':row['version']} for row in copies]})['discarded']==2
+ assert admin.call('ledger',params={'account_id':cash})['closing']==before
+
+
  assert ops.call('daily_expense')['totals']['received']==0
  assert ops.call('wasooli_customer',params={'account_id':customer})['summary']['outstanding']==123000
  assert admin.call('ledger',params={'account_id':cash})['closing']==before
@@ -44,6 +62,18 @@ def check(base,database,password):
  result=admin.call('approve_munshi_submission',approval,status=201);assert result['amount']==60000 and result['discount']==13000 and result['credit']==0
  assert admin.call('approve_munshi_submission',approval,status=201)['replayed']
  assert admin.call('ledger',params={'account_id':cash})['closing']==before+60000
+ # A duplicate created by older clients references the approved collection.
+ with sqlite3.connect(database) as dupdb:
+  stored=json.loads(dupdb.execute('SELECT payload FROM munshi_submissions WHERE id=?',(pending['id'],)).fetchone()[0])
+  stored['request_key']=str(uuid.uuid4())
+  duplicate_id=dupdb.execute("INSERT INTO munshi_submissions(kind,submitted_by,submitted_name,request_key,request_hash,payload,amount) VALUES('wasooli',?,?,?,?,?,?)",(owner,'discount-munshi',stored['request_key'],'legacy-duplicate',json.dumps(stored),60000)).lastrowid
+ duplicate=next(row for row in admin.call('approvals')['rows'] if row['id']==duplicate_id and row['kind']=='wasooli')
+ assert duplicate['duplicate_of']==pending['id']
+ ops.call('discard_duplicate_wasooli',{'entries':[{'id':duplicate_id,'version':duplicate['version']}]},status=403)
+ admin.call('approve_munshi_submission',{'id':duplicate_id,'version':duplicate['version']},status=409)
+ assert admin.call('discard_duplicate_wasooli',{'entries':[{'id':duplicate_id,'version':duplicate['version']}]})['discarded']==1
+ assert admin.call('ledger',params={'account_id':cash})['closing']==before+60000
+
  assert not admin.call('munshi_pending',params={'kind':'wasooli'})['rows']
  after=ops.call('wasooli_customer',params={'account_id':customer});assert after['summary']['bilty_balance']==45000 and after['summary']['loading_balance']==2000 and after['summary']['suzuki_balance']==3000;assert sum(x['amount'] for x in after['discount_history'])==13000
  assert ops.call('daily_expense')['totals']['received']==60000

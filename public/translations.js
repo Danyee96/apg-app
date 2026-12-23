@@ -5550,3 +5550,11 @@ Object.assign(window.APG_TRANSLATIONS,{
 });
 
 Object.assign(window.APG_TRANSLATIONS,{"awaiting settlement":["حساب بند ہونے کے انتظار میں","Hisaab band honay ke intezar mein"],"Settle cash & clear":["نقد حساب پورا کرکے بند کریں","Naqad hisaab poora karke band karein"]});
+
+Object.assign(window.APG_TRANSLATIONS,{
+  "Receive advance": ["ایڈوانس وصول کریں", "Advance wasool karein"],
+  "This collection is already awaiting approval.": ["یہ وصولی پہلے ہی منظوری کے انتظار میں ہے۔", "Yeh wasooli pehle hi manzoori ke intezar mein hai."],
+  "Discard duplicates": ["دہرے اندراجات ختم کریں", "Dohray indrajaat khatam karein"],
+  "Already approved": ["پہلے ہی منظور شدہ", "Pehle hi manzoor shuda"],
+  "The delivered balance is settled. Enter only a new advance received from the customer.": ["ڈیلیوری کا بقایا ادا ہو چکا ہے۔ صرف گاہک سے نئی وصول شدہ ایڈوانس رقم درج کریں۔", "Delivery ka baqaya ada ho chuka hai. Sirf customer se nayi wasool shuda advance raqam darj karein."]
+});

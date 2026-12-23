@@ -4823,7 +4823,7 @@ window.addEventListener("apg-language-change", () => { if (thermalSnapshot) upda
 // Refresh shared admin views after changes from another account. Never replace a draft or open record.
 let workspaceRevision = null, workspaceRefreshBusy = false;
 function workspaceRefreshSafe() {
-  return session?.user && isSuper() && !document.hidden && !currentForm && !unifiedEditor && !selected.size &&
+  return session?.user && (isSuper()||(isOperations()&&state.view==='daily-wasooli')) && !document.hidden && !currentForm && !unifiedEditor && !selected.size &&
     !$('#modal').open && !$('#print-preview').open &&
     !document.activeElement?.closest('input,textarea,select,[contenteditable="true"]');
 }
@@ -4832,10 +4832,10 @@ async function refreshSharedWorkspace() {
   workspaceRefreshBusy = true;
   const view = state.view, request = requestID;
   try {
-    const change = await api('workspace_changes');
+    const change = await api('workspace_changes',null,isSuper()?{}:{scope:'wasooli'});
     if (!workspaceRefreshSafe() || state.view !== view || requestID !== request) return;
     if (workspaceRevision !== change.revision) {
-      await refreshLookups();
+      if(isSuper())await refreshLookups();
       if (!workspaceRefreshSafe() || state.view !== view || requestID !== request) return;
       workspaceRevision = change.revision;
       await render();

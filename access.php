@@ -154,8 +154,8 @@ function authorize_action(string $action,string $method,array $p,array $user): v
  if($action==='incoming_customer_create'){require_permission($user,'incoming.create');return;}
  if(in_array($action,['temporary_customers','temporary_customer_goods'],true)){if(can_access($user,'incoming.view')||can_access($user,'customers.view'))return;fail('You do not have permission to view temporary customers.',403);}
  if($action==='promote_temporary_customer'){if($user['role']==='super_admin')return;fail('Only the super admin can convert temporary customers.',403);}
- if(in_array($action,['wasooli_customers','wasooli_customer','wasooli_collect'],true)){if(operator_cash_allowed($user))return;fail('Daily Wasooli is available only to munshis and super admin.',403);}
- if(in_array($action,['approvals','approve_munshi_submission','discard_munshi_submission','update_munshi_submission','munshi_settlement_preview','receive_munshi_cash','update_pending_delivery','update_pending_cash'],true)){if($user['role']==='super_admin')return;fail('Only super admin can approve submissions.',403);}
+ if(in_array($action,['wasooli_customers','wasooli_selected','wasooli_customer','wasooli_collect'],true)){if(operator_cash_allowed($user))return;fail('Daily Wasooli is available only to munshis and super admin.',403);}
+ if(in_array($action,['approvals','approve_munshi_submission','discard_munshi_submission','discard_duplicate_wasooli','update_munshi_submission','munshi_settlement_preview','receive_munshi_cash','update_pending_delivery','update_pending_cash'],true)){if($user['role']==='super_admin')return;fail('Only super admin can approve submissions.',403);}
  if(in_array($action,['munshi_pending','munshi_submission'],true)){if(operator_cash_allowed($user))return;fail('Munshi submissions are unavailable.',403);}
  if($action==='edit_wasooli_collection'){if($user['role']==='super_admin')return;fail('Only the super admin can correct Wasooli payments.',403);}
  if(in_array($action,['daily_expense','daily_labour_expense','daily_expense_entry','edit_daily_expense','save_daily_expense','save_daily_cash_received','clear_operator_receivable'],true)){if(!operator_cash_allowed($user))fail('Daily expense is available only to munshis and super admin.',403);if(in_array($action,['clear_operator_receivable','edit_daily_expense'],true)&&$user['role']!=='super_admin')fail('Only super admin can correct or clear Munshi ledger entries.',403);return;}
@@ -167,7 +167,7 @@ function authorize_action(string $action,string $method,array $p,array $user): v
  if(in_array($action,['delivery_submission','discard_delivery_submission'],true)){if($user['role']==='super_admin')return;fail('Only the super admin can review delivery submissions.',403);}
  if($action==='save_delivery'&&!empty($p['pending_id'])&&$user['role']!=='super_admin')fail('Only the super admin can approve delivery goods.',403);
 
- if($action==='workspace_changes'){if($user['role']!=='super_admin')fail('Only the super admin can monitor workspace changes.',403);return;}
+ if($action==='workspace_changes'){if($user['role']!=='super_admin'&&!($user['role']==='operations'&&($_GET['scope']??'')==='wasooli'))fail('Workspace changes are unavailable to this account.',403);return;}
  if($action==='backup_restore'){if($user['role']!=='super_admin')fail('Only the super admin can restore backups.',403);return;}
  if($action==='pending_incoming'){if($user['role']==='super_admin'||($user['role']==='operations'&&can_access($user,'incoming.view')))return;fail('Pending incoming goods is unavailable to this account.',403);}
  if(in_array($action,['save_goods_category','update_goods_category'],true)){if($user['role']==='super_admin')return;fail('Only the super admin can manage goods categories.',403);}

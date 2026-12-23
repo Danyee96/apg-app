@@ -53,7 +53,7 @@ const approvalActions={
 function approvalTable(rows){
  return `<div class="table-scroll"><table class="approval-table"><thead><tr><th>Type / entry</th><th>Submitted by</th><th>Date</th><th class="number">Amount</th><th></th></tr></thead><tbody>${rows.map(row=>{
   const [review,discard]=approvalActions[row.kind]||['review-munshi-submission','discard-munshi-submission'];
-  return `<tr><td><strong><span>${esc(approvalKinds[row.kind]||row.kind)}</span> #${num(row.id)}</strong><small>${esc(row.title||'')}</small>${row.duplicate_of?`<small class="tag orange">${row.duplicate_status==='approved'?'Already approved':'Duplicate of pending'} #${num(row.duplicate_of)}</small>`:''}</td><td>${esc(row.submitted_name)}<small>${esc(row.submitted_at)}</small></td><td>${row.dated?fmtdate(row.dated):'—'}</td><td class="number">${row.amount==null?'—':cash(row.amount)}</td><td><div class="buttons"><button class="btn primary" data-action="${review}" data-id="${row.id}">${icon('eye')}More details</button>${isSuper()?`<button class="btn" data-action="${discard}" data-id="${row.id}">Discard</button>`:''}</div></td></tr>`;
+  return `<tr><td><strong>${row.kind==='wasooli'?esc(row.title||'Customer'):`<span>${esc(approvalKinds[row.kind]||row.kind)}</span> #${num(row.id)}`}</strong>${row.kind==='wasooli'?'':`<small>${esc(row.title||'')}</small>`}${row.duplicate_of?`<small class="tag orange">${row.duplicate_status==='approved'?'Already approved':'Duplicate of pending'} #${num(row.duplicate_of)}</small>`:''}</td><td>${esc(row.submitted_name)}<small>${esc(row.submitted_at)}</small></td><td>${row.dated?fmtdate(row.dated):'—'}</td><td class="number">${row.amount==null?'—':cash(row.amount)}</td><td><div class="buttons"><button class="btn primary" data-action="${review}" data-id="${row.id}">${icon('eye')}More details</button>${isSuper()?`<button class="btn" data-action="${discard}" data-id="${row.id}">Discard</button>`:''}</div></td></tr>`;
  }).join('')}</tbody></table></div>`;
 }
 const approvalGroups=[
@@ -135,7 +135,7 @@ document.addEventListener('click',event=>{
   let approved=0;const failures=[];
   for(const row of [...rows].reverse()){
    try{await approveQueuedRow(row);approved++;}
-   catch(error){failures.push(`${approvalKinds[row.kind]} #${row.id}: ${error.message}`);}
+   catch(error){failures.push(`${row.kind==='wasooli'?row.title:approvalKinds[row.kind]+' #'+row.id}: ${error.message}`);}
   }
   await render();
   if(failures.length)modal('Approval results',approved+' approved · '+failures.length+' require review',`<ul>${failures.map(message=>`<li>${esc(message)}</li>`).join('')}</ul>`,btn('Close','close-modal'));

@@ -17,7 +17,7 @@ try{
 
  // Reproduce three copies from the older deployment, while keeping the original pending.
  execFileSync('python3',['-c','import sqlite3,json,uuid,sys; db=sqlite3.connect(sys.argv[1]); row=db.execute("SELECT submitted_by,submitted_name,payload,amount FROM munshi_submissions WHERE kind=? AND status=?",("wasooli","pending")).fetchone(); p=json.loads(row[2]); p["request_key"]=str(uuid.uuid4()); db.execute("INSERT INTO munshi_submissions(kind,submitted_by,submitted_name,request_key,request_hash,payload,amount) VALUES(?,?,?,?,?,?,?)",("wasooli",row[0],row[1],p["request_key"],"old-copy",json.dumps(p),row[3])); db.commit()',process.env.APG_TEST_DATABASE]);
- await page.locator('nav [data-view="approvals"]').click();await page.getByText('Wasooli #1',{exact:true}).waitFor();
+ await page.locator('nav [data-view="approvals"]').click();await page.getByText('Browser Wasooli customer',{exact:true}).waitFor();
  const group=page.locator('[data-approval-group="wasooli"]');assert.equal(await group.locator('tbody tr').count(),1);
  await group.getByRole('button',{name:'View duplicates',exact:true}).click();assert.equal(await group.locator('tbody tr').count(),2);
  page.once('dialog',dialog=>dialog.accept());await group.getByRole('button',{name:'Discard duplicates (1)'}).click();await group.locator('[data-approval-discard-duplicates]').waitFor({state:'detached'});

@@ -1021,7 +1021,7 @@ async function bookingForm(dispatch) {
   const id = dispatch ? 'booking-dispatch-form' : 'booking-add-form';
   modal(dispatch?'Booking Delivery':'New booking',dispatch?'Choose a vehicle and the bilties it will carry.':'Record the goods, booking expense and any freight advance received.',
     `<form id="${id}"><div class="form-grid booking-fields">${fields.join('')}</div>
-    ${dispatch ? '<section id="booking-dispatch-items" aria-live="polite"></section><section id="booking-review" aria-live="polite"></section>' : ''}
+    ${dispatch ? '<section id="booking-driver-balance" aria-live="polite"></section><section id="booking-dispatch-items" aria-live="polite"></section><section id="booking-review" aria-live="polite"></section>' : ''}
     <p class="note-box warning" data-form-error hidden></p><div class="form-actions">
     ${btn('Cancel','close-modal')}<button class="btn primary" type="submit">${dispatch?'Review settlement':'Save booking'}</button></div></form>`);
   const form = document.getElementById(id);
@@ -1052,8 +1052,28 @@ async function bookingForm(dispatch) {
       $('[type="submit"]',form).textContent='Review settlement';
       if(['station_id','dated'].includes(event.target.name))await bookingLoadPending(form);
     });
+    let driverTimer;
+    const refreshDriver=()=>{
+      clearTimeout(driverTimer);
+      const revision=form.driverBalanceRevision=(form.driverBalanceRevision||0)+1;
+      const target=$('#booking-driver-balance',form);
+      const {driver,driver_mobile,driver_cnic}=Object.fromEntries(new FormData(form));
+      target.innerHTML='';
+      if(!driver.trim())return;
+      driverTimer=setTimeout(async ()=>{
+        try{
+          const previous=await api('booking_driver_balance',{driver,driver_mobile,driver_cnic});
+          if(form.driverBalanceRevision===revision)target.innerHTML=bookingPreviousBalance(previous);
+        }catch(error){if(form.driverBalanceRevision===revision)target.textContent=error.message;}
+      },300);
+    };
+    for(const name of ['driver','driver_mobile','driver_cnic'])form.elements[name].addEventListener('input',refreshDriver);
     await bookingLoadPending(form);
   }
+}
+function bookingPreviousBalance(previous){
+  return bookingSettlementMetrics([['Previous driver outstanding',previous.outstanding]])+
+    (previous.trips.length?`<details><summary>${num(previous.trips.length)} unpaid previous trips</summary>${previous.trips.map(trip=>`<div class="note-box">BD-${esc(trip.id)} · ${fmtdate(trip.dated)} · ${cash(trip.outstanding)}</div>`).join('')}</details>`:'');
 }
 async function bookingLoadPending(form) {
   const target = $('#booking-dispatch-items',form);
@@ -4005,14 +4025,15 @@ async function submitForm(form, submitter) {
         closeModal();await navigate('booking-delivery');toast('Booking delivery settled.');
       }else{
         const review=await api('booking_review',payload);
-        if(JSON.stringify(new FormData(form).getAll('items'))!==JSON.stringify(items)||form.elements.station_id.value!==data.station_id||form.elements.dated.value!==data.dated)return;
+        if(JSON.stringify(new FormData(form).getAll('items'))!==JSON.stringify(items)||form.elements.station_id.value!==data.station_id||['dated','driver','driver_mobile','driver_cnic'].some(name=>form.elements[name].value!==data[name]))return;
         form.bookingReview=review.version;
         const due=Math.max(0,Number(review.totals.driver_net));
-        const payment=due>0 ? `<div class="form-grid">${field('cash_received','Cash received from driver (Rs) *','','number',`required min="0" max="${due/100}" step="0.01" inputmode="decimal" placeholder="Enter 0 if unpaid"`)}<div class="field"><label for="booking-receivable-preview">Driver balance after this payment</label><output id="booking-receivable-preview">${cash(due)}</output></div></div>` : '';
-        $('#booking-review',form).innerHTML='<h3>Review driver settlement</h3>'+bookingSettlement(review.totals)+payment;
+        const previous=Number(review.previous.outstanding);
+        const payment=due>0 ? `<div class="form-grid">${field('cash_received','Cash received for this trip (Rs) *','','number',`required min="0" max="${due/100}" step="0.01" inputmode="decimal" placeholder="Enter 0 if unpaid"`)}<div class="field"><label for="booking-receivable-preview">Total driver outstanding after payment</label><output id="booking-receivable-preview">${cash(previous+due)}</output></div></div>` : '';
+        $('#booking-review',form).innerHTML='<h3>Review driver settlement</h3>'+bookingSettlement(review.totals)+bookingSettlementMetrics([['Previous driver outstanding',previous],['Current trip outstanding',due],['Total driver outstanding',previous+due]])+payment;
         form.elements.cash_received?.addEventListener('input',event=>{
           const received=Math.round(Number(event.target.value)*100);
-          $('#booking-receivable-preview',form).textContent=cash(Math.max(0,due-received));
+          $('#booking-receivable-preview',form).textContent=cash(previous+Math.max(0,due-received));
         });
         form.elements.cash_received?.focus({preventScroll:true});
         $('[type="submit"]',form).textContent='Confirm and settle';

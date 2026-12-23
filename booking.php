@@ -161,6 +161,25 @@ function booking_dispatch_balances_sql(): string {
    ON r.dispatch_id=d.id) d';
 }
 
+function booking_driver_previous(array $p): array {
+ $normalizeName=static fn($value)=>mb_strtolower(preg_replace('/\s+/u',' ',trim((string)$value)));
+ $normalizeNumber=static fn($value)=>preg_replace('/\D/','',(string)$value);
+ $name=$normalizeName($p['driver']??'');
+ $mobile=$normalizeNumber($p['driver_mobile']??'');
+ $cnic=$normalizeNumber($p['driver_cnic']??'');
+ $total=0;$trips=[];
+ if($name==='')return ['outstanding'=>0,'trips'=>[]];
+ foreach(query('SELECT d.id,d.driver,d.driver_mobile,d.driver_cnic,d.dated,d.outstanding FROM '.booking_dispatch_balances_sql().' WHERE d.outstanding>0 ORDER BY d.dated DESC,d.id DESC') as $row){
+  if($normalizeName($row['driver'])!==$name)continue;
+  $oldMobile=$normalizeNumber($row['driver_mobile']);
+  $oldCnic=$normalizeNumber($row['driver_cnic']);
+  if(($mobile!==''&&$oldMobile!==''&&$mobile!==$oldMobile)||($cnic!==''&&$oldCnic!==''&&$cnic!==$oldCnic))continue;
+  $total+=(int)$row['outstanding'];
+  $trips[]=['id'=>$row['id'],'dated'=>$row['dated'],'outstanding'=>(int)$row['outstanding']];
+ }
+ return ['outstanding'=>$total,'trips'=>$trips];
+}
+
 function booking_receive_driver_cash(array $p,array $user): array {
  $id=(int)($p['id']??0);
  $key=text($p,'request_key',100,true);
@@ -218,11 +237,12 @@ function booking_routes(string $action,string $method,array $p,array $user): voi
   $rows=query('SELECT g.id,g.dated,g.station_id,s.name station,g.bilty,g.sender,g.receiver,g.detail,g.qty,g.expense,g.freight,g.labour,g.godown,g.advance FROM booking_goods g JOIN stations s ON s.id=g.station_id WHERE g.dispatch_id IS NULL AND g.dated<=?'.($station?' AND g.station_id=?':'').' ORDER BY s.name,g.dated,g.id',[day($_GET),...($station?[$station]:[])]);
   response(['rows'=>$rows]);
  }
+ if($action==='booking_driver_balance'&&$method==='POST')response(booking_driver_previous($p));
  if($action==='booking_review'&&$method==='POST'){
   $station=(int)($p['station_id']??0);$dated=day($p);
   $rows=booking_dispatch_selection($p,$station,$dated);
   $totals=booking_totals($rows);
-  response(['totals'=>$totals,'version'=>booking_review_version($rows,$station,$dated,$totals)]);
+  response(['totals'=>$totals,'version'=>booking_review_version($rows,$station,$dated,$totals),'previous'=>booking_driver_previous($p)]);
  }
  if(in_array($action,['booking_dispatches','booking_ledger'],true)&&$method==='GET'){
   $station=(int)($_GET['station_id']??0);

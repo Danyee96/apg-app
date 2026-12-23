@@ -146,7 +146,7 @@ function access_routes(string $action,string $method,array $p,array $user): void
 }
 function authorize_action(string $action,string $method,array $p,array $user): void {
  if(in_array($action,['booking_workspace','booking_dispatches','booking_dispatch_detail','booking_ledger'],true)){require_permission($user,'booking.view');return;}
- if(in_array($action,['booking_goods_save','booking_dispatch_save','booking_pending','booking_review','booking_driver_receive'],true)){require_permission($user,'booking.create');return;}
+ if(in_array($action,['booking_goods_save','booking_dispatch_save','booking_pending','booking_review','booking_driver_balance','booking_driver_receive'],true)){require_permission($user,'booking.create');return;}
  if(in_array($action,['expense_settings','save_expense_category_settings','save_expense_account_settings'],true)){if($user['role']!=='super_admin')fail('Only the super admin can manage expense accounts.',403);return;}
  if($action==='account_overview'){require_permission($user,'ledger.view');return;}
  if($action==='expense_category_ledger'){require_permission($user,'ledger.view');return;}

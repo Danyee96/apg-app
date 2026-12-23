@@ -5513,3 +5513,28 @@ html[dir="rtl"] .wasooli-customer.wasooli-selected { box-shadow:inset -4px 0 #08
 .booking-advance { gap: 8px; }
 .booking-advance output { color: #49685e; font-weight: 600; }
 .booking-outstanding { color: #087f75; font-size: 1.12em; }
+
+.booking-highlights { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:10px; padding:14px; }
+.booking-highlights > div { display:flex; flex-direction:column; gap:6px; padding:16px; background:#f3f8f5; border:1px solid #d8e7df; border-radius:12px; min-width:0; }
+.booking-highlights > div:nth-last-child(-n+2) { background:#e5f4ed; border-color:#badbd0; }
+.booking-highlights strong { font-size:clamp(1.15rem,2vw,1.65rem); color:#087f75; overflow-wrap:anywhere; }
+.booking-highlights span,.booking-highlights small { color:#526f66; }
+.booking-pick-header,.booking-pick-tools { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; margin-block:12px; }
+.booking-pick-tools .field { flex:1 1 200px; }
+.booking-pick-tools .booking-choice { padding:12px; background:#e5f4ed; border-radius:8px; }
+.booking-overview .booking-station { flex:1 1 160px; }
+#booking-dispatch-items .booking-record:has(input:checked) { background:#e5f4ed; box-shadow:inset 3px 0 #087f75; }
+.booking-status-tabs { margin-block: 12px; flex-wrap: wrap; }
+.booking-delivery-overview { margin-block:20px; overflow:hidden; }
+.booking-delivery-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:10px; padding:16px; }
+.booking-delivery-summary > div { border:1px solid #dce8e3; border-radius:12px; padding:16px; display:grid; align-content:start; gap:8px; background:#f7faf8; min-width:0; }
+.booking-delivery-summary strong { font-size:clamp(1.15rem,2vw,1.65rem); color:#087f75; overflow-wrap:anywhere; }
+.booking-delivery-summary .booking-delivery-focus { background:#e3f3eb; border-color:#a6d4c1; }
+.booking-delivery-summary small { color:#617e73; }
+.booking-trip-stations { border-top:1px solid #dce8e3; }
+.booking-trip-heading,.booking-trip-list .booking-trip-row { display:grid; grid-template-columns:minmax(120px,1fr) minmax(160px,1.35fr) minmax(180px,1.5fr) minmax(150px,auto); gap:16px; align-items:center; padding:16px; }
+.booking-trip-heading { font-size:.78rem; font-weight:700; color:#658176; background:#f0f6f3; }
+.booking-trip-finance { display:grid; justify-items:start; gap:5px; }
+.booking-trip-actions { justify-content:flex-end; flex-wrap:wrap; }
+@media(max-width:900px){.booking-trip-heading{display:none}.booking-trip-list .booking-trip-row{grid-template-columns:repeat(2,minmax(0,1fr))}.booking-trip-actions{justify-content:flex-start}}
+@media(max-width:480px){.booking-trip-list .booking-trip-row{grid-template-columns:1fr}.booking-trip-actions{width:100%}.booking-trip-actions .btn{flex:1}}

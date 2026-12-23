@@ -903,7 +903,7 @@ function shipmentTable(rows, withKind = true, showTruckRent = false) {
     ? `<div class="table-scroll shipment-list-table"><table><thead><tr><th>Reference</th><th>Date</th><th>Station / truck</th><th class="number">Bilties</th>${withKind ? '<th class="number">Bilty total</th>' : "<th>Type</th>"}${showTruckRent ? '<th class="number">Truck rent balance</th>' : ''}<th></th></tr></thead><tbody>${rows.map((r) => `<tr><td><button class="link" data-action="shipment" data-id="${r.id}">${esc(r.reference)}</button>${r.legacy_id ? "<small>Original record</small>" : ""}</td><td>${fmtdate(r.dated)}</td><td><strong>${esc(r.station || "Not recorded")}</strong><small>${esc(r.truck || "No truck recorded")}</small></td><td class="number">${num(r.item_count)}</td><td class="${withKind ? "number" : ""}">${withKind ? cash(r.total) : tag(r.kind === "incoming" ? "Incoming" : "Booking", r.kind === "incoming" ? "green" : "")}</td>${showTruckRent ? `<td class="number"><strong>${cash(Number(r.truck_rent||0))}</strong></td>` : ""}<td><button class="icon-btn" data-action="shipment" data-id="${r.id}" aria-label="Open shipment ${esc(r.reference)}">${icon("chevron")}</button></td></tr>`).join("")}</tbody></table></div><div class="shipment-mobile-list">${rows.map(r=>`<button type="button" class="shipment-mobile-card" data-action="shipment" data-id="${r.id}" aria-label="Open shipment ${esc(r.reference)}"><span class="shipment-mobile-header"><strong>${esc(r.reference)}</strong><span>${fmtdate(r.dated)}</span></span><span class="shipment-mobile-location"><strong>${esc(r.station||'Not recorded')}</strong><span>${esc(r.truck||'No truck recorded')}</span></span><span class="shipment-mobile-facts"><span><small>Bilties</small><b>${num(r.item_count)}</b></span><span><small>${withKind?'Bilty total':'Type'}</small><b>${withKind?cash(r.total):esc(r.kind==='incoming'?'Incoming':'Booking')}</b></span>${showTruckRent?`<span><small>Truck rent balance</small><b>${cash(Number(r.truck_rent||0))}</b></span>`:''}</span><span class="shipment-mobile-open">View details ${icon('chevron')}</span></button>`).join('')}</div>`
     : empty();
 }
-let bookingTab = 'goods', bookingStation = '', bookingSearch = '', bookingDriverSearch = '', bookingDriverStatus = '';
+let bookingTab = 'goods', bookingStation = '', bookingSearch = '', bookingDriverSearch = '', bookingDriverStatus = '', bookingGoodsStatus = 'all', bookingTripSearch = '', bookingTripStatus = '';
 
 function bookingTabButton(value, label) {
   return `<button type="button" class="btn ${bookingTab === value ? 'primary' : ''}" data-action="booking-tab" data-id="${value}" aria-pressed="${bookingTab === value}">${label}</button>`;
@@ -913,28 +913,59 @@ async function bookingPage() {
   else if(state.view==='booking-delivery')bookingTab='dispatches';
   else if(bookingTab!=='original')bookingTab='goods';
   const filters = {station_id: bookingStation, search: bookingSearch, page: state.page};
-  const workspace = await api('booking_workspace', null, {...filters, page: bookingTab === 'goods' ? state.page : 0});
+  const workspace = await api('booking_workspace', null, {...filters,goods_status:bookingGoodsStatus, page: bookingTab === 'goods' ? state.page : 0});
   const result = bookingTab === 'ledger'
     ? await api('booking_ledger',null,{...filters,search:bookingDriverSearch,status:bookingDriverStatus})
     : bookingTab === 'dispatches'
-    ? await api('booking_dispatches', null, filters)
+    ? await api('booking_dispatches', null, {...filters,search:bookingTripSearch,status:bookingTripStatus})
     : bookingTab === 'original' ? await api('shipments', null, params({kind:'booking'})) : workspace;
   state.page = result.page;
   const isGoods = bookingTab === 'goods';
   const isLedger = bookingTab === 'ledger';
-  return head(isLedger?'Booking Ledger':'Bookings',isLedger?'Review driver balances and record payments.':'Book goods by destination and settle selected bilties with the driver.',
+  const isDispatch = bookingTab === 'dispatches';
+  return head(isLedger?'Booking Ledger':isDispatch?'Booking Delivery':'Bookings',isLedger?'Review driver balances and record payments.':'Book goods by destination and settle selected bilties with the driver.',
     can('booking.create') ? btn('New booking','booking-add',isGoods,'plus')+' '+btn('Add vehicle','booking-dispatch-add',!isGoods,'truck') : '') +
     `<div class="buttons booking-tabs">${bookingTabButton('goods','Booked goods')}${bookingTabButton('dispatches','Booking Delivery')}${bookingTabButton('ledger','Booking Ledger')}${bookingTabButton('original','Previous bookings')}</div>
-    ${isGoods ? `<section class="panel"><div class="panel-head"><h2>Awaiting dispatch by station</h2></div><div class="booking-stations">${workspace.station_totals.map(s=>`<button type="button" class="btn booking-station ${String(s.id)===bookingStation?'primary':''}" data-action="booking-station" data-id="${s.id}"><strong>${esc(s.name)}</strong><span>${num(s.bilties)} bilties · ${num(s.qty)} items</span><span>${cash(Number(s.freight)+Number(s.labour)+Number(s.godown))}</span><small>Bilty ${cash(s.freight)} · Labour ${cash(s.labour)} · Godown ${cash(s.godown)}</small><small>Kharcha ${cash(s.expense)} · Advance ${cash(s.advance)}</small></button>`).join('') || '<p class="note">No booked goods awaiting dispatch.</p>'}</div></section>` : ''}
+    ${isGoods ? `<div class="buttons booking-status-tabs">${[['all','All'],['awaiting','Awaiting dispatch'],['dispatched','Dispatched']].map(([key,label])=>`<button type="button" class="btn ${bookingGoodsStatus===key?'primary':''}" data-action="booking-goods-status" data-id="${key}" aria-pressed="${bookingGoodsStatus===key}">${label} · ${num(workspace.counts[key==='all'?'total':key])}</button>`).join('')}</div>${bookingStationOverview(workspace.station_totals)}` : ''}
+    ${isDispatch ? bookingDeliveryOverview(result) : ''}
     ${isLedger ? bookingSettlementMetrics([['Driver amount due',result.summary.amount],['Received',result.summary.collected],['Outstanding',result.summary.outstanding]]) : ''}
     <section class="panel booking-list">
     ${bookingTab==='original' ? searchBar('Search reference, truck, driver or bilty…', '', true)+shipmentTable(result.rows) : `<form id="booking-filter" class="booking-filter">
-      ${selectField('station_id','Destination station',[['','All stations'],...workspace.stations.map(s=>[s.id,s.name])],bookingStation)}
+      ${isGoods || isDispatch ? '' : selectField('station_id','Destination station',[['','All stations'],...workspace.stations.map(s=>[s.id,s.name])],bookingStation)}
       ${isGoods ? field('search','Find booked goods',bookingSearch,'search','placeholder="Bilty, party or goods…"') : ''}
+      ${isDispatch ? field('trip_search','Find a trip',bookingTripSearch,'search','placeholder="Driver, truck or reference…"')+selectField('trip_status','Payment status',[['','All trips'],['outstanding','Outstanding'],['settled','Settled']],bookingTripStatus) : ''}
       ${isLedger ? field('driver_search','Find a driver or trip',bookingDriverSearch,'search','placeholder="Driver, phone, truck or delivery…"')+selectField('driver_status','Payment status',[['','All trips'],['outstanding','Outstanding'],['settled','Settled']],bookingDriverStatus) : ''}
       <button class="btn" type="submit">Apply filters</button>
-    </form>${isGoods ? bookingGoodsList(result.rows) : bookingDispatchList(result.rows)}`}
+    </form>${isGoods ? bookingGoodsList(result.rows) : bookingDispatchList(result.rows,result.trip_totals)}`}
     ${pagination(result)}</section>`;
+}
+function bookingPreviewTotals(rows) {
+  const total={qty:0,expense:0,freight:0,labour:0,godown:0,advance:0,commission:0};
+  for(const row of rows){
+    for(const key of ['qty','expense','freight','labour','godown','advance'])total[key]+=Number(row[key]||0);
+    total.commission+=Number(row.commission??Math.round(Number(row.freight)*.15));
+  }
+  total.our_total=total.commission+total.labour+total.godown;
+  total.driver_total=total.freight-total.commission-total.expense;
+  total.driver_net=total.our_total+total.expense-total.advance;
+  total.total=total.freight+total.labour+total.godown;
+  return total;
+}
+function bookingHighlights(t, count) {
+  return `<div class="booking-highlights">
+    <div><span>Bilties / quantity</span><strong>${(count==null?'—':num(count))} / ${num(t.qty)}</strong></div>
+    <div><span>Total goods charges</span><strong>${cash(t.total)}</strong></div>
+    <div><span>Driver total</span><strong>${cash(t.driver_total)}</strong><small>Freight less commission and kharcha</small></div>
+    <div><span>Our total</span><strong>${cash(t.our_total)}</strong><small>Commission, labour and godown</small></div>
+    <div><span>${t.driver_net<0?'Pay driver':'Due from driver'}</span><strong>${cash(Math.abs(t.driver_net))}</strong><small>Includes kharcha reimbursement, less advance</small></div>
+  </div>`;
+}
+function bookingStationOverview(rows) {
+  const selected=bookingStation?rows.filter(row=>String(row.id)===bookingStation):rows;
+  return `<section class="panel booking-overview"><div class="panel-head"><h2>${bookingGoodsStatus==='all'?'All booked goods':bookingGoodsStatus==='dispatched'?'Dispatched goods':'Awaiting dispatch'}</h2><span>${selected.length} stations</span></div>
+    ${bookingHighlights(bookingPreviewTotals(selected),selected.reduce((sum,row)=>sum+Number(row.bilties),0))}
+    <div class="booking-stations"><button type="button" class="btn booking-station ${!bookingStation?'primary':''}" data-action="booking-station" data-id=""><strong>All stations</strong></button>
+    ${rows.map(row=>`<button type="button" class="btn booking-station ${String(row.id)===bookingStation?'primary':''}" data-action="booking-station" data-id="${row.id}"><strong>${esc(row.name)}</strong><span>${num(row.bilties)} bilties · ${num(row.qty)} items</span><b>${cash(Number(row.freight)+Number(row.labour)+Number(row.godown))}</b></button>`).join('')}</div></section>`;
 }
 function bookingGoodsList(rows, selectable = false) {
   return rows.length ? `<div class="booking-records">${rows.map(row => `<article class="booking-record">
@@ -944,13 +975,35 @@ function bookingGoodsList(rows, selectable = false) {
     ${selectable ? '' : tag(row.dispatch_id?'Dispatched':'Awaiting dispatch',row.dispatch_id?'green':'orange')}
   </article>`).join('')}</div>` : empty('No booked goods found.');
 }
-function bookingDispatchList(rows) {
-  return rows.length ? `<div class="booking-records">${rows.map(row=>`<article class="booking-record">
-    <div><strong>BD-${row.id}</strong><small>${fmtdate(row.dated)} · ${esc(row.station)}</small></div>
-    <div><strong>${esc(row.truck)}</strong><small>${esc(row.driver)} · ${num(row.bilties)} bilties</small></div>
-    <div>${row.amount<0 ? `<strong>Paid to driver ${cash(-row.amount)}</strong>` : `<strong class="booking-outstanding">Outstanding ${cash(row.outstanding)}</strong><small>Total due ${cash(row.amount)}</small><small>Received ${cash(row.collected)}</small>`}</div>
-    <div class="buttons"><button type="button" class="btn" data-action="booking-dispatch-detail" data-id="${row.id}">${icon('eye')}Details</button>
-    ${Number(row.outstanding)>0&&can('booking.create') ? `<button type="button" class="btn primary" data-action="booking-receive" data-id="${row.id}">Receive cash</button>` : ''}</div></article>`).join('')}</div>` : empty('No booking deliveries found.');
+function bookingDeliveryOverview(result) {
+  const t=bookingPreviewTotals([result.dispatch_totals]),summary=result.summary;
+  return `<section class="panel booking-delivery-overview">
+    <div class="panel-head"><div><h2>Dispatch overview</h2><small>${num(result.total)} trips · ${num(result.dispatch_totals.bilties)} bilties · ${num(t.qty)} items</small></div></div>
+    <div class="booking-delivery-summary">
+      <div class="booking-delivery-focus"><span>Outstanding from drivers</span><strong>${cash(summary.outstanding)}</strong><small>Total due ${cash(summary.amount)}</small></div>
+      <div><span>Cash received</span><strong>${cash(summary.collected)}</strong></div>
+      <div><span>Paid to drivers</span><strong>${cash(summary.paid_to_driver)}</strong></div>
+      <div><span>Our total</span><strong>${cash(t.our_total)}</strong><small>Commission, labour and godown</small></div>
+      <div><span>Driver total</span><strong>${cash(t.driver_total)}</strong><small>Freight less commission and kharcha</small></div>
+      <div><span>Total goods charges</span><strong>${cash(t.total)}</strong></div>
+    </div>
+    <div class="booking-stations booking-trip-stations"><button type="button" class="btn ${!bookingStation?'primary':''}" data-action="booking-station" data-id="">All stations</button>
+      ${result.station_counts.map(row=>`<button type="button" class="btn ${String(row.id)===bookingStation?'primary':''}" data-action="booking-station" data-id="${row.id}">${esc(row.name)} <small>${num(row.trips)}</small></button>`).join('')}
+    </div>
+  </section>`;
+}
+function bookingDispatchList(rows, tripTotals=[]) {
+  const totals=new Map(tripTotals.map(row=>[Number(row.dispatch_id),bookingPreviewTotals([row])]));
+  return rows.length ? `<div class="booking-records booking-trip-list"><div class="booking-trip-heading"><span>Delivery / station</span><span>Driver / vehicle</span><span>Settlement</span><span>Actions</span></div>${rows.map(row=>{
+    const t=totals.get(Number(row.id));
+    const status=row.amount<0?'Paid to driver':Number(row.outstanding)===0?'Settled':Number(row.collected)>0?'Partially paid':'Awaiting payment';
+    return `<article class="booking-record booking-trip-row">
+      <div><strong>BD-${row.id}</strong><small>${fmtdate(row.dated)}</small><small>${esc(row.station)}</small></div>
+      <div><strong>${esc(row.driver)}</strong><small>${esc(row.truck)}</small><small>${num(row.bilties)} bilties</small>${t?`<small>Our total ${cash(t.our_total)} · Driver total ${cash(t.driver_total)}</small>`:''}</div>
+      <div class="booking-trip-finance">${tag(status,Number(row.outstanding)>0?'orange':'green')}${row.amount<0?`<strong>Paid to driver ${cash(-row.amount)}</strong>`:`<strong class="booking-outstanding">Outstanding ${cash(row.outstanding)}</strong><small>Due ${cash(row.amount)} · Received ${cash(row.collected)}</small>`}</div>
+      <div class="buttons booking-trip-actions"><button type="button" class="btn" data-action="booking-dispatch-detail" data-id="${row.id}">${icon('eye')}Details</button>
+      ${Number(row.outstanding)>0&&can('booking.create')?`<button type="button" class="btn primary" data-action="booking-receive" data-id="${row.id}">Receive cash</button>`:''}</div></article>`;
+  }).join('')}</div>` : empty('No booking deliveries found.');
 }
 function bookingAmount(name,label) {
   return field(name,label,'','number','min="0" step="0.01" max="9999999999.99" inputmode="decimal" placeholder="0"');
@@ -1006,12 +1059,31 @@ async function bookingLoadPending(form) {
   const target = $('#booking-dispatch-items',form);
   const {station_id,dated}=Object.fromEntries(new FormData(form));
   const revision = form.bookingLoad = (form.bookingLoad || 0) + 1;
-  if(!station_id||!dated){target.innerHTML='';return;}
+  if(!dated){target.innerHTML='';return;}
   target.textContent='Loading bilties…';
   try {
     const data=await api('booking_pending',null,{station_id,dated});
     if(form.bookingLoad!==revision)return;
-    target.innerHTML=`<h3>Bilties awaiting dispatch</h3>${data.rows.length?'<div class="field"><label for="booking-pick-search">Find a bilty in this station</label><input id="booking-pick-search" type="search" placeholder="Bilty, sender, receiver or goods"></div>':''}${bookingGoodsList(data.rows,true)}`;
+    target.innerHTML=`<div class="booking-pick-header"><h3>Bilties awaiting dispatch</h3><span>${num(data.rows.length)} available</span></div>
+      ${data.rows.length?`<div class="booking-pick-tools"><div class="field"><label for="booking-pick-search">Find a bilty</label><input id="booking-pick-search" type="search" placeholder="Bilty, sender, receiver or goods"></div><label class="booking-choice"><input type="checkbox" id="booking-pick-all" ${station_id?'':'disabled'}> Select all in station</label></div>`:''}
+      <div id="booking-selection-totals">${bookingHighlights(bookingPreviewTotals([]),0)}</div>${bookingGoodsList(data.rows,true)}`;
+    const boxes=$$('input[name=items]',target),all=$('#booking-pick-all',target);
+    const update=()=>{
+      const ids=new Set(boxes.filter(box=>box.checked).map(box=>box.value));
+      const selected=data.rows.filter(row=>ids.has(String(row.id)));
+      $('#booking-selection-totals',target).innerHTML=bookingHighlights(bookingPreviewTotals(selected),selected.length);
+      if(all){all.checked=boxes.length>0&&ids.size===boxes.length;all.indeterminate=ids.size>0&&ids.size<boxes.length;}
+    };
+    all?.addEventListener('change',()=>{for(const box of boxes)box.checked=all.checked;update();});
+    for(const box of boxes)box.addEventListener('change',async ()=>{
+      if(!station_id&&box.checked){
+        const row=data.rows.find(row=>String(row.id)===box.value);
+        form.elements.station_id.value=String(row.station_id);
+        await bookingLoadPending(form);
+        const selectedBox=$$('input[name=items]',target).find(item=>item.value===box.value);
+        if(selectedBox){selectedBox.checked=true;selectedBox.dispatchEvent(new Event('change',{bubbles:true}));}
+      }else update();
+    });
     $('#booking-pick-search',form)?.addEventListener('input',event=>{
       const term=event.target.value.trim().toLocaleLowerCase();
       $$('.booking-record',target).forEach(row=>row.hidden=!row.textContent.toLocaleLowerCase().includes(term));
@@ -1020,7 +1092,7 @@ async function bookingLoadPending(form) {
 }
 function bookingSettlement(t) {
   const entries=[['Quantity',num(t.qty)],['Bilty amount',cash(t.freight)],['Bilty amount received in advance',cash(t.advance)],['Bilty amount left to collect',cash(t.freight_remaining)],['Total goods charges',cash(t.total)],['Bilty kharcha reimbursed',cash(t.expense)],['Commission (15%)',cash(t.commission)],['Labour charges',cash(t.labour)],['Godown charges',cash(t.godown)],['Driver settlement before advance',cash(t.driver_gross)],['Less bilty advance from driver settlement',cash(t.advance)], [t.driver_net<0?'Pay driver':t.driver_net>0?'Amount due from driver':'Driver settlement balance',cash(Math.abs(t.driver_net))]];
-  return `<div class="metrics booking-settlement">${entries.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
+  return bookingHighlights(t,t.bilties)+`<div class="metrics booking-settlement">${entries.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
 }
 function bookingSettlementMetrics(values) {
   return `<div class="metrics booking-settlement">${values.map(([label,amount])=>`<div class="metric"><span>${label}</span><strong>${cash(amount)}</strong></div>`).join('')}</div>`;
@@ -3505,6 +3577,11 @@ async function action(name, el) {
       state.page = 0;
       await render();
       break;
+    case "booking-goods-status":
+      bookingGoodsStatus=el.dataset.id;
+      state.page=0;
+      await render();
+      break;
     case "booking-station":
       bookingStation = String(el.dataset.id);
       state.page = 0;
@@ -3901,16 +3978,18 @@ async function submitForm(form, submitter) {
   let data = Object.fromEntries(new FormData(form));
   switch (form.getAttribute("id")) {
     case "booking-filter":
-      bookingStation = data.station_id;
+      bookingStation = data.station_id ?? bookingStation;
       bookingSearch = data.search ?? bookingSearch;
       bookingDriverSearch = data.driver_search ?? bookingDriverSearch;
       bookingDriverStatus = data.driver_status ?? bookingDriverStatus;
+      bookingTripSearch = data.trip_search ?? bookingTripSearch;
+      bookingTripStatus = data.trip_status ?? bookingTripStatus;
       state.page = 0;
       await render();
       break;
     case "booking-add-form":
       await api('booking_goods_save',{...data,request_key:form.bookingKey});
-      bookingTab='goods';bookingStation='';bookingSearch='';state.page=0;
+      bookingTab='goods';bookingGoodsStatus='awaiting';bookingStation='';bookingSearch='';state.page=0;
       closeModal();await navigate('booking');toast('Booking saved.');
       break;
     case "booking-receive-form":

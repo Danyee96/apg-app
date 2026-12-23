@@ -47,9 +47,12 @@ function booking_totals(array $rows): array {
  foreach($rows as $row){
   foreach($totals as $key=>$_)$totals[$key]+=$key==='commission'?intdiv((int)$row['freight']*15+50,100):(int)$row[$key];
  }
+ $totals['bilties']=count($rows);
  $totals['freight_remaining']=$totals['freight']-$totals['advance'];
  $totals['total']=$totals['freight']+$totals['labour']+$totals['godown'];
- $totals['driver_gross']=$totals['expense']+$totals['commission']+$totals['labour']+$totals['godown'];
+ $totals['our_total']=$totals['commission']+$totals['labour']+$totals['godown'];
+ $totals['driver_total']=$totals['freight']-$totals['commission']-$totals['expense'];
+ $totals['driver_gross']=$totals['expense']+$totals['our_total'];
  $totals['driver_net']=$totals['driver_gross']-$totals['advance'];
  return $totals;
 }
@@ -200,14 +203,19 @@ function booking_routes(string $action,string $method,array $p,array $user): voi
    $where.=" AND (g.bilty LIKE ? ESCAPE '\\' OR g.sender LIKE ? ESCAPE '\\' OR g.receiver LIKE ? ESCAPE '\\' OR g.detail LIKE ? ESCAPE '\\')";
    array_push($args,...array_fill(0,4,pattern()));
   }
+  $listCounts=one('SELECT COUNT(*) total,COALESCE(SUM(g.dispatch_id IS NULL),0) awaiting,COALESCE(SUM(g.dispatch_id IS NOT NULL),0) dispatched FROM booking_goods g'.$where,$args);
+  $statusWhere=match($_GET['goods_status']??''){ 'awaiting'=>'g.dispatch_id IS NULL','dispatched'=>'g.dispatch_id IS NOT NULL',default=>'1=1' };
+  $where.=' AND '.$statusWhere;
   $list=paged('booking_goods g JOIN stations s ON s.id=g.station_id',$where,$args,'g.*,s.name station','g.dated DESC,g.id DESC');
+  $list['counts']=$listCounts;
   $list['stations']=query('SELECT id,name,status FROM stations ORDER BY name COLLATE NOCASE');
-  $list['station_totals']=query('SELECT s.id,s.name,COUNT(*) bilties,SUM(g.qty) qty,SUM(g.freight) freight,SUM(g.labour) labour,SUM(g.godown) godown,SUM(g.advance) advance,SUM(g.expense) expense FROM booking_goods g JOIN stations s ON s.id=g.station_id WHERE g.dispatch_id IS NULL GROUP BY s.id ORDER BY s.name COLLATE NOCASE');
+  $list['station_totals']=query('SELECT s.id,s.name,COUNT(*) bilties,SUM(g.qty) qty,SUM(g.freight) freight,SUM(g.labour) labour,SUM(g.godown) godown,SUM(g.advance) advance,SUM(g.expense) expense,SUM((g.freight*15+50)/100) commission FROM booking_goods g JOIN stations s ON s.id=g.station_id WHERE '.$statusWhere.' GROUP BY s.id ORDER BY s.name COLLATE NOCASE');
   $list['cash_accounts']=query("SELECT id,name FROM accounts WHERE status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%') ORDER BY id");
   response($list);
  }
  if($action==='booking_pending'&&$method==='GET'){
-  $rows=query('SELECT id,dated,bilty,sender,receiver,detail,qty,expense,freight,labour,godown,advance FROM booking_goods WHERE station_id=? AND dispatch_id IS NULL AND dated<=? ORDER BY dated,id',[(int)($_GET['station_id']??0),day($_GET)]);
+  $station=(int)($_GET['station_id']??0);
+  $rows=query('SELECT g.id,g.dated,g.station_id,s.name station,g.bilty,g.sender,g.receiver,g.detail,g.qty,g.expense,g.freight,g.labour,g.godown,g.advance FROM booking_goods g JOIN stations s ON s.id=g.station_id WHERE g.dispatch_id IS NULL AND g.dated<=?'.($station?' AND g.station_id=?':'').' ORDER BY s.name,g.dated,g.id',[day($_GET),...($station?[$station]:[])]);
   response(['rows'=>$rows]);
  }
  if($action==='booking_review'&&$method==='POST'){
@@ -220,7 +228,7 @@ function booking_routes(string $action,string $method,array $p,array $user): voi
   $station=(int)($_GET['station_id']??0);
   $args=$station?[$station]:[];
   $where=$station?' WHERE d.station_id=?':' WHERE 1=1';
-  if($action==='booking_ledger'){
+  if(in_array($action,['booking_ledger','booking_dispatches'],true)){
    $where.=match($_GET['status']??''){ 'outstanding'=>' AND d.outstanding>0','settled'=>' AND d.outstanding=0',default=>'' };
    if(!empty($_GET['search'])){
     $where.=" AND (d.driver LIKE ? ESCAPE '\\' OR d.driver_mobile LIKE ? ESCAPE '\\' OR d.truck LIKE ? ESCAPE '\\' OR ('BD-'||d.id) LIKE ? ESCAPE '\\')";
@@ -229,7 +237,14 @@ function booking_routes(string $action,string $method,array $p,array $user): voi
   }
   $from=booking_dispatch_balances_sql().' JOIN stations s ON s.id=d.station_id';
   $list=paged($from,$where,$args,'d.*,s.name station,(SELECT COUNT(*) FROM booking_goods g WHERE g.dispatch_id=d.id) bilties','d.dated DESC,d.id DESC');
-  if($action==='booking_ledger')$list['summary']=one('SELECT COALESCE(SUM(MAX(0,d.amount)),0) amount,COALESCE(SUM(d.collected),0) collected,COALESCE(SUM(d.outstanding),0) outstanding FROM '.$from.$where,$args);
+  if($action==='booking_dispatches'){
+   $list['dispatch_totals']=one('SELECT COUNT(*) bilties,COALESCE(SUM(g.qty),0) qty,COALESCE(SUM(g.freight),0) freight,COALESCE(SUM(g.expense),0) expense,COALESCE(SUM(g.labour),0) labour,COALESCE(SUM(g.godown),0) godown,COALESCE(SUM(g.advance),0) advance,COALESCE(SUM((g.freight*15+50)/100),0) commission FROM booking_goods g WHERE g.dispatch_id IN (SELECT d.id FROM '.$from.$where.')',$args);
+  }
+  $list['summary']=one('SELECT COALESCE(SUM(MAX(0,d.amount)),0) amount,COALESCE(SUM(d.collected),0) collected,COALESCE(SUM(d.outstanding),0) outstanding,COALESCE(SUM(MAX(0,-d.amount)),0) paid_to_driver FROM '.$from.$where,$args);
+  if($action==='booking_dispatches'){
+   $list['station_counts']=query('SELECT s.id,s.name,COUNT(*) trips FROM booking_dispatches d JOIN stations s ON s.id=d.station_id GROUP BY s.id ORDER BY s.name');
+   $list['trip_totals']=query('SELECT g.dispatch_id,COUNT(*) bilties,SUM(g.qty) qty,SUM(g.freight) freight,SUM(g.expense) expense,SUM(g.labour) labour,SUM(g.godown) godown,SUM(g.advance) advance,SUM((g.freight*15+50)/100) commission FROM booking_goods g WHERE g.dispatch_id IN ('.implode(',',array_map('intval',array_column($list['rows'],'id'))?:[0]).') GROUP BY g.dispatch_id');
+  }
   response($list);
  }
  if($action==='booking_dispatch_detail'&&$method==='GET'){

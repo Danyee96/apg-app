@@ -31,7 +31,8 @@ try {
   await dispatch.locator('select[name=station_id]').selectOption(station);
   await dispatch.locator('input[name=truck]').fill('TR-TEST');
   await dispatch.locator('input[name=driver]').fill('Driver Test');
-  await dispatch.getByLabel('Bilty BROWSER-BK-1').check();
+  await dispatch.getByLabel('Select all in station').check();
+  assert.equal(await dispatch.getByLabel('Bilty BROWSER-BK-1').isChecked(),true);
   await dispatch.getByRole('button',{name:'Review settlement'}).click();
   await dispatch.getByText('Amount due from driver',{exact:true}).waitFor();
   assert.match(await dispatch.locator('#booking-review').innerText(), /225/);

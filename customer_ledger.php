@@ -15,6 +15,22 @@ function customer_ledger_query(array $p): array {
  $result=['rows'=>$rows,'total'=>$total,'page'=>$page,'page_size'=>30];
  if($id!==''){
   if(!$rows)throw new InvalidArgumentException('Customer not found.');
+  // Include fully paid deliveries and pending arrivals once each. Opening
+  // balance records remain in the ledger but are not physical shipments.
+  $result['analytics']=one("WITH goods AS (
+   SELECT l.qty,l.bilty_amount,l.godown,l.loading,l.suzuki,1 delivered
+   FROM delivery_unified_lines l JOIN deliveries d ON d.id=l.delivery_id
+   WHERE l.account_id=? AND d.reference NOT LIKE 'OPENING-%'
+   UNION ALL
+   SELECT i.qty,i.bilty_amount,i.godown,i.loading,i.suzuki,0 delivered
+   FROM items i JOIN shipments s ON s.id=i.shipment_id
+   WHERE i.account_id=? AND s.kind='incoming'
+   AND NOT EXISTS(SELECT 1 FROM delivery_items di WHERE di.item_id=i.id)
+  ) SELECT COUNT(*) bilties,COALESCE(SUM(qty),0) quantity,
+   COALESCE(SUM(delivered),0) delivered_bilties,COUNT(*)-COALESCE(SUM(delivered),0) undelivered_bilties,
+   COALESCE(SUM(bilty_amount),0) bilty_amount,COALESCE(SUM(godown),0) godown,
+   COALESCE(SUM(loading),0) loading,COALESCE(SUM(suzuki),0) suzuki,
+   COALESCE(SUM(bilty_amount+godown+loading+suzuki),0) total_amount FROM goods",[$id,$id]);
   $result['advances']=customer_advance_entries($id);
   $result['advance_allocations']=customer_advance_history($id);
   $result['delivered']=query("SELECT l.item_id,i.party_from,i.city,i.contact,i.detail,i.goods_category_id,i.goods_subcategory_id,i.goods_custom,i.remarks,l.qty,l.station,l.arrival_date,l.bilty_amount,l.godown,l.loading,l.suzuki,l.advance,l.service_advance,l.discount,d.receiver,d.mobile receiver_mobile,d.reference,d.dated,l.bilty,l.party_to,l.bilty_due+l.service_due due,l.bilty_received+l.service_received received,MAX(0,l.bilty_due-l.bilty_received)+(".$service.") balance FROM delivery_unified_lines l JOIN deliveries d ON d.id=l.delivery_id JOIN items i ON i.id=l.item_id LEFT JOIN delivery_cash_invoices c ON c.delivery_id=d.id WHERE l.account_id=? AND (MAX(0,l.bilty_due-l.bilty_received)+(".$service."))>0 AND NOT(d.delivery_mode='walkin' AND NOT EXISTS(SELECT 1 FROM delivery_cash_receipts vr WHERE vr.delivery_id=d.id) AND EXISTS(SELECT 1 FROM cash_collection_submissions vs WHERE vs.delivery_id=d.id AND vs.status='pending')) ORDER BY d.dated DESC,l.delivery_item_id DESC",[$id]);

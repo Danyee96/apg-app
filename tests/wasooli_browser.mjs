@@ -21,7 +21,15 @@ try{
  const group=page.locator('[data-approval-group="wasooli"]');assert.equal(await group.locator('tbody tr').count(),1);
  await group.getByRole('button',{name:'View duplicates',exact:true}).click();assert.equal(await group.locator('tbody tr').count(),2);
  page.once('dialog',dialog=>dialog.accept());await group.getByRole('button',{name:'Discard duplicates (1)'}).click();await group.locator('[data-approval-discard-duplicates]').waitFor({state:'detached'});
- await page.getByRole('button',{name:'More details',exact:true}).click();
+ // A saved balance version can become stale before approval. Keep the payment
+ // pending and reopen it directly from the failure results.
+ execFileSync('python3',['-c','import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute("UPDATE munshi_submissions SET payload=json_set(payload,?,?) WHERE kind=? AND status=?",("$.balance_version","stale-fixture","wasooli","pending")); db.commit()',process.env.APG_TEST_DATABASE]);
+ await page.reload();await group.getByRole('button',{name:'Approve all'}).waitFor();
+ page.once('dialog',dialog=>dialog.accept());await group.getByRole('button',{name:'Approve all'}).click();
+ const results=page.locator('#modal');
+ await results.getByText(/Customer balances changed/).waitFor();
+ await results.getByRole('button',{name:'Review entry'}).click();
+ await results.getByText(/The customer balance changed after submission/).waitFor();
  await page.locator('#wasooli-form').waitFor();assert.equal(await page.locator('#wasooli-form [name="delivery_received"]').inputValue(),'200');
  await page.locator('#wasooli-form [name="delivery_received"]').fill('250');await page.locator('#wasooli-form [type=submit]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open);assert.equal(await page.evaluate(async id=>(await api('wasooli_customer',null,{account_id:id})).summary.outstanding,fixture.customer),55000);await approve('wasooli');
  assert.equal(await page.evaluate(async id=>(await api('daily_expense',null,{operator_id:id})).totals.received,fixture.operator),25000);

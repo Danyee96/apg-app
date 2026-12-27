@@ -37,8 +37,16 @@ try{
  await ops.bringToFront();await ops.evaluate(async()=>{document.activeElement?.blur();await refreshSharedWorkspace();});await ops.getByRole('button',{name:'Receive cash',exact:true}).waitFor();
  assert.match(await ops.locator('.wasooli-customer .wasooli-due > strong').innerText(),/Rs 300/);
  assert.equal(await ops.locator('input[data-wasooli-select]').isChecked(),true);
+ await page.evaluate(()=>refreshSharedWorkspace());
  await ops.getByRole('button',{name:'Receive cash',exact:true}).click();await ops.locator('#wasooli-form [name="delivery_received"]').fill('300');await ops.locator('#wasooli-form [type=submit]').click();await ops.getByRole('button',{name:'Awaiting approval',exact:true}).waitFor();
- await page.reload();await page.getByText('Browser Wasooli customer',{exact:true}).waitFor();await approve('wasooli');
+ await page.evaluate(()=>refreshSharedWorkspace());
+ const refresh=page.getByRole('button',{name:'Refresh now',exact:true});
+ await refresh.waitFor();
+ assert.equal(await group.locator('tbody tr').count(),0);
+ await refresh.click();
+ await page.getByText('Browser Wasooli customer',{exact:true}).waitFor();
+ assert.equal(await refresh.count(),0);
+ await approve('wasooli');
  await ops.bringToFront();await ops.evaluate(async()=>{document.activeElement?.blur();await refreshSharedWorkspace();});
  await ops.locator('.wasooli-customer').waitFor({state:'detached'});assert.equal(await ops.locator('#wasooli-selection-count').innerText(),'0 selected');
 

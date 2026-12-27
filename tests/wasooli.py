@@ -88,7 +88,7 @@ def check(base,database,password):
  assert sorted(r['dated'] for r in invoice['receipts'])==[yesterday,today]
  assert all(line['bilty_balance']==40000 for line in invoice['lines'])
  error=admin.call('wasooli_collect',payment_for(other,yesterday),status=422)
- assert 'Cash receiving date cannot be earlier' in error['error']
+ assert 'Bilty WAS-B' in error['error'] and today in error['error']
  assert admin.call('wasooli_customer',params={'account_id':other})['summary']['outstanding']==40000
  print('PASS: wasooli route filters, oldest-first payments, one custody entry, history, credit, permissions and idempotent rollback')
 if __name__=='__main__':main(check)

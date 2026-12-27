@@ -81,8 +81,19 @@ function approvalGroupHTML(group){
 }
 async function approvalsPage(){
  const data=await api('approvals');approvalEntries=data.rows;
- return head('Approvals','Review and correct pending Munshi entries before approving.',btn('Refresh','refresh',false,'refresh'))+
+ return head('Approvals','Review and correct pending Munshi entries before approving.','<span id="approval-refresh" role="status">'+btn('Refresh','refresh',false,'refresh')+'</span>')+
  (!approvalEntries.length?'<p class="note">No entries awaiting approval.</p>':'')+approvalGroups.map(approvalGroupHTML).join('');
+}
+function showApprovalChanges(rows){
+ const slot=$('#approval-refresh');
+ if(!slot)return;
+ const key=row=>row.kind+':'+row.id;
+ const previous=new Map(approvalEntries.map(row=>[key(row),row.version]));
+ const added=rows.filter(row=>!row.duplicate_of&&!previous.has(key(row))).length;
+ const changed=rows.length!==previous.size||rows.some(row=>previous.get(key(row))!==row.version);
+ if(!changed)return;
+ const label=added?num(added)+(added===1?' new entry':' new entries'):'Approvals changed';
+ slot.innerHTML=esc(label)+' '+btn('Refresh now','refresh',true,'refresh');
 }
 async function approveQueuedRow(row){
  if(row.kind==='incoming'){
@@ -140,12 +151,13 @@ document.addEventListener('click',event=>{
    catch(error){failures.push({row,message:error.message});}
   }
   await render();
-  if(failures.length)modal('Approval results',approved+' approved · '+failures.length+' require review',`<ul>${failures.map(({row,message})=>{
+  const unresolved=failures.filter(({row})=>approvalEntries.some(current=>current.kind===row.kind&&current.id===row.id));
+  if(unresolved.length)modal('Approval results',approved+' approved · '+unresolved.length+' require review',`<ul>${unresolved.map(({row,message})=>{
    const label=row.kind==='wasooli'?row.title:approvalKinds[row.kind]+' #'+row.id;
    const review=row.kind==='wasooli'?`<button type="button" class="btn" data-action="review-munshi-submission" data-id="${esc(row.id)}">Review entry</button>`:'';
    return `<li>${esc(label)}: ${esc(message)} ${review}</li>`;
   }).join('')}</ul>`,btn('Close','close-modal'));
-  else toast('All entries approved.');
+  else toast(failures.length?'Approval list updated.':'All entries approved.');
  })().catch(error=>toast(error.message)).finally(()=>{all.disabled=false;});
 },true);
 async function reviewMunshiSubmission(id){

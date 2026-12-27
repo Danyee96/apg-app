@@ -4827,6 +4827,13 @@ async function refreshSharedWorkspace() {
     const change = await api('workspace_changes',null,isSuper()?{}:{scope:'wasooli'});
     if (!workspaceRefreshSafe() || state.view !== view || requestID !== request) return;
     if (workspaceRevision !== change.revision) {
+      if(view==='approvals'){
+        const latest=await api('approvals');
+        if (!workspaceRefreshSafe() || state.view !== view || requestID !== request) return;
+        showApprovalChanges(latest.rows);
+        workspaceRevision=change.revision;
+        return;
+      }
       if(isSuper())await refreshLookups();
       if (!workspaceRefreshSafe() || state.view !== view || requestID !== request) return;
       workspaceRevision = change.revision;

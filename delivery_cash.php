@@ -70,10 +70,16 @@ function validate_delivery_cash_amounts(array $p,array $invoice,string $dated,bo
     }
     if($paid){
       $marks=implode(',',array_fill(0,count($paid),'?'));
-      $receipts=query("SELECT r.dated FROM delivery_cash_receipts r
+      $receipts=query("SELECT r.dated,l.delivery_item_id FROM delivery_cash_receipts r
         JOIN delivery_cash_receipt_lines l ON l.receipt_id=r.id
         WHERE r.delivery_id=? AND l.delivery_item_id IN ($marks)
           AND (l.bilty_received<>0 OR l.service_received<>0)",[$invoice['header']['id'],...$paid]);
+    }
+  }
+  if($wasooliAllocation){
+    $bilties=array_column($invoice['lines'],'bilty','delivery_item_id');
+    foreach($receipts as $receipt){
+      if($dated<$receipt['dated'])throw new InvalidArgumentException("Bilty ".$bilties[$receipt['delivery_item_id']]." already has a collection dated ".$receipt['dated'].". Check the received date.");
     }
   }
   if($dated<$invoice['header']['dated']||($receipts&&$dated<max(array_column($receipts,'dated'))))throw new InvalidArgumentException('Cash receiving date cannot be earlier than delivery or a previous collection.');

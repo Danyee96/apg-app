@@ -105,7 +105,13 @@ function unified_assess(int $id): void {
 function unified_cash_input(array $p,array $invoice,string $dated,bool $wasooliAllocation=false): array {
  $typed=[];$old=$p;$previous=array_column($invoice['lines'],null,'delivery_item_id');foreach($p['items']??[] as $row){if(!is_array($row))throw new InvalidArgumentException('Include every invoice bilty once.');$id=(int)($row['id']??0);$loading=money($row,'loading_received');$suzuki=money($row,'suzuki_received');$legacy=money($row,'legacy_service_received');
   if(!array_key_exists('loading_received',$row)&&!array_key_exists('suzuki_received',$row)&&!array_key_exists('legacy_service_received',$row))$legacy=money($row,'service_received');
-  foreach(['bilty_received'=>money($row,'bilty_received'),'loading_received'=>$loading,'suzuki_received'=>$suzuki,'legacy_service_received'=>$legacy] as $field=>$value)if($value){$date=!empty($row[$field.'_date'])?day($row,$field.'_date'):$dated;$last=$previous[$id][$field==='legacy_service_received'?'legacy_received_date':$field.'_date']??null;if($date<$invoice['header']['dated']||($last&&$date<$last))throw new InvalidArgumentException('Cash receiving date cannot be earlier than delivery or a previous collection.');}
+  foreach(['bilty_received'=>money($row,'bilty_received'),'loading_received'=>$loading,'suzuki_received'=>$suzuki,'legacy_service_received'=>$legacy] as $field=>$value)if($value){$date=!empty($row[$field.'_date'])?day($row,$field.'_date'):$dated;$last=$previous[$id][$field==='legacy_service_received'?'legacy_received_date':$field.'_date']??null;if($date<$invoice['header']['dated']||($last&&$date<$last)){
+   if($wasooliAllocation){
+    $reason=$date<$invoice['header']['dated']?'was delivered on '.$invoice['header']['dated']:'already has a collection dated '.$last;
+    throw new InvalidArgumentException('Bilty '.$previous[$id]['bilty'].' '.$reason.'. Check the received date.');
+   }
+   throw new InvalidArgumentException('Cash receiving date cannot be earlier than delivery or a previous collection.');
+  }}
   $typed[$id]=[$loading,$suzuki,$legacy];}
  $old['items']=array_map(fn($row)=>['id'=>$row['id'],'bilty_received'=>$row['bilty_received']??'0','service_received'=>amount_decimal(array_sum($typed[(int)$row['id']]??[]))],$p['items']??[]);
  [$lines,$total,$account]=validate_delivery_cash_amounts($old,$invoice,$dated,$wasooliAllocation);return [$lines,$total,$account,$typed];

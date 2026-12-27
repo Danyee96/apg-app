@@ -60,8 +60,23 @@ function incoming_advance_post(int $shipmentId,string $reference,string $dated,i
  // Existing vouchers and posting records remain unchanged, including on edits.
 }
 
-function validate_delivery_cash_amounts(array $p,array $invoice,string $dated): array {
-  if($dated<$invoice['header']['dated']||(!empty($invoice['receipts'])&&$dated<max(array_column($invoice['receipts'],'dated'))))throw new InvalidArgumentException('Cash receiving date cannot be earlier than delivery or a previous collection.');
+function validate_delivery_cash_amounts(array $p,array $invoice,string $dated,bool $wasooliAllocation=false): array {
+  $receipts=$invoice['receipts'];
+  // Wasooli settles one customer's bilties, even on a shared delivery.
+  if($wasooliAllocation && $receipts){
+    $paid=[];
+    foreach($p['items'] as $row){
+      if(money($row,'bilty_received') || money($row,'service_received'))$paid[]=(int)$row['id'];
+    }
+    if($paid){
+      $marks=implode(',',array_fill(0,count($paid),'?'));
+      $receipts=query("SELECT r.dated FROM delivery_cash_receipts r
+        JOIN delivery_cash_receipt_lines l ON l.receipt_id=r.id
+        WHERE r.delivery_id=? AND l.delivery_item_id IN ($marks)
+          AND (l.bilty_received<>0 OR l.service_received<>0)",[$invoice['header']['id'],...$paid]);
+    }
+  }
+  if($dated<$invoice['header']['dated']||($receipts&&$dated<max(array_column($receipts,'dated'))))throw new InvalidArgumentException('Cash receiving date cannot be earlier than delivery or a previous collection.');
   $input=$p['items']??[];if(!is_array($input)||count($input)!==count($invoice['lines']))throw new InvalidArgumentException('Include every invoice bilty once.');$lines=[];$total=0;
   foreach($input as $row){if(!is_array($row))throw new InvalidArgumentException('Include every invoice bilty once.');$lineId=filter_var($row['id']??0,FILTER_VALIDATE_INT);if(!$lineId||isset($lines[$lineId]))throw new InvalidArgumentException('Include every invoice bilty once.');$bilty=money($row,'bilty_received');$service=money($row,'service_received');$lines[$lineId]=[$bilty,$service];$total+=$bilty+$service;}
   $allowed=array_fill_keys(array_column($invoice['lines'],'delivery_item_id'),true);if(array_diff_key($allowed,$lines)||array_diff_key($lines,$allowed))throw new InvalidArgumentException('A cash line does not belong to this delivery.');

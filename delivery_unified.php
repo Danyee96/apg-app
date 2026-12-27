@@ -102,22 +102,22 @@ function unified_assess(int $id): void {
  $voucher=unified_journal($invoice['header']['dated'],'Delivery assessment · '.$invoice['header']['reference'],$entries);
  run('UPDATE delivery_cash_invoices SET posted_voucher_id=?,assessment_complete=1 WHERE delivery_id=?',[$voucher,$id]);
 }
-function unified_cash_input(array $p,array $invoice,string $dated): array {
+function unified_cash_input(array $p,array $invoice,string $dated,bool $wasooliAllocation=false): array {
  $typed=[];$old=$p;$previous=array_column($invoice['lines'],null,'delivery_item_id');foreach($p['items']??[] as $row){if(!is_array($row))throw new InvalidArgumentException('Include every invoice bilty once.');$id=(int)($row['id']??0);$loading=money($row,'loading_received');$suzuki=money($row,'suzuki_received');$legacy=money($row,'legacy_service_received');
   if(!array_key_exists('loading_received',$row)&&!array_key_exists('suzuki_received',$row)&&!array_key_exists('legacy_service_received',$row))$legacy=money($row,'service_received');
   foreach(['bilty_received'=>money($row,'bilty_received'),'loading_received'=>$loading,'suzuki_received'=>$suzuki,'legacy_service_received'=>$legacy] as $field=>$value)if($value){$date=!empty($row[$field.'_date'])?day($row,$field.'_date'):$dated;$last=$previous[$id][$field==='legacy_service_received'?'legacy_received_date':$field.'_date']??null;if($date<$invoice['header']['dated']||($last&&$date<$last))throw new InvalidArgumentException('Cash receiving date cannot be earlier than delivery or a previous collection.');}
   $typed[$id]=[$loading,$suzuki,$legacy];}
  $old['items']=array_map(fn($row)=>['id'=>$row['id'],'bilty_received'=>$row['bilty_received']??'0','service_received'=>amount_decimal(array_sum($typed[(int)$row['id']]??[]))],$p['items']??[]);
- [$lines,$total,$account]=validate_delivery_cash_amounts($old,$invoice,$dated);return [$lines,$total,$account,$typed];
+ [$lines,$total,$account]=validate_delivery_cash_amounts($old,$invoice,$dated,$wasooliAllocation);return [$lines,$total,$account,$typed];
 }
 function amount_decimal(int $amount): string {return sprintf('%d.%02d',intdiv($amount,100),$amount%100);}
-function unified_record_cash(array $p,array $user,bool $inside=false,int $approvalId=0,bool $trackOperator=true): array {
- $save=function()use($p,$user,$approvalId,$trackOperator){$id=(int)$p['delivery_id'];$key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid cash receipt request key.');$hash=shipment_version($p);
+function unified_record_cash(array $p,array $user,bool $inside=false,int $approvalId=0,bool $trackOperator=true,bool $wasooliAllocation=false): array {
+ $save=function()use($p,$user,$approvalId,$trackOperator,$wasooliAllocation){$id=(int)$p['delivery_id'];$key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid cash receipt request key.');$hash=shipment_version($p);
   $existing=one('SELECT * FROM delivery_cash_receipts WHERE request_key=?',[$key]);if($existing){if((int)$existing['delivery_id']!==$id||!hash_equals($existing['request_hash'],$hash))throw new RuntimeException('This cash request key was already used for different values.',409);return ['id'=>$existing['id'],'delivery_id'=>$id,'replayed'=>true];}
   $pending=one("SELECT id FROM cash_collection_submissions WHERE delivery_id=? AND status='pending'",[$id]);if($pending&&(int)$pending['id']!==$approvalId)throw new RuntimeException('A cash collection is already awaiting approval for this delivery.',409);
   if(!$approvalId&&one('SELECT id FROM cash_collection_submissions WHERE request_key=?',[$key]))throw new RuntimeException('This cash request key was already used for different values.',409);
   $invoice=delivery_cash_invoice($id);if(!hash_equals($invoice['version'],(string)($p['version']??'')))throw new RuntimeException('This cash invoice changed. Reopen it before collecting.',409);
-  $dated=day($p);[$lines,$total,$cashAccount,$typed]=unified_cash_input($p,$invoice,$dated);
+  $dated=day($p);[$lines,$total,$cashAccount,$typed]=unified_cash_input($p,$invoice,$dated,$wasooliAllocation);
   $legacy=(bool)$invoice['header']['legacy_services'];if(!$legacy&&array_filter($typed,fn($v)=>$v[2]>0)){
    if($invoice['header']['posted_voucher_id']!==null){$entries=[];foreach($invoice['lines'] as $line){foreach(['LOADING'=>'loading_balance','SUZUKI'=>'suzuki_balance'] as $category=>$field){$due=(int)$line[$field];$entries[]=unified_entry('SYS-'.$category.'-RECEIVABLE',-$due);$entries[]=unified_entry('SYS-LEGACY-SERVICE-RECEIVABLE',$due);}}unified_journal($dated,'Legacy combined service collection · '.$invoice['header']['reference'],$entries);}
    run('UPDATE delivery_cash_invoices SET legacy_services=1 WHERE delivery_id=?',[$id]);$legacy=true;

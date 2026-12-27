@@ -69,5 +69,26 @@ def check(base,database,password):
  entry=ops.call('daily_expense_entry',params={'id':collected['operator_entry_id']});assert sum(x['amount'] for x in entry['allocations'])==45000
  assert admin.call('unified_delivery',params={'id':correction_new})['lines'][0]['bilty_received']==15000
  db=sqlite3.connect(database);assert not db.execute('SELECT voucher_id FROM voucher_lines GROUP BY voucher_id HAVING SUM(debit)<>SUM(credit)').fetchall();assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok' and not db.execute('PRAGMA foreign_key_check').fetchall();db.close()
+ # A later receipt for another customer on the same truck must not invalidate
+ # a pending collection. A later receipt for the same bilty must still block it.
+ yesterday=(datetime.date.fromisoformat(today)-datetime.timedelta(days=1)).isoformat()
+ other=admin.call('save_customer',{'name':'Wasooli other customer','group_code':'116'})['id']
+ shipment=admin.call('save_shipment',{'kind':'incoming','dated':yesterday,'station_id':station,'truck':'SHARED-WAS','items':[
+  {'account_id':account,'bilty':label,'qty':1,'bilty_amount':'500','godown':'0'} for account,label in [(customer,'WAS-A'),(other,'WAS-B')]]},status=201)
+ items=admin.call('shipment',params={'id':shipment['id']})['items']
+ shared=admin.call('save_unified_delivery',{'request_key':str(uuid.uuid4()),'dated':yesterday,'received_date':yesterday,'receiver':'Shared truck','items':[
+  {'id':item['id'],'discount':'0','loading':'0','suzuki':'0','bilty_received':'0','service_received':'0'} for item in items]},status=201)['id']
+ def payment_for(account,day):
+  current=admin.call('wasooli_customer',params={'account_id':account})
+  return {'account_id':account,'dated':day,'amount':'100','cash_account_id':cash,'request_key':str(uuid.uuid4()),'balance_version':current['balance_version']}
+ pending=ops.call('wasooli_collect',{**payment_for(customer,yesterday),'operator_id':munshi,'period_token':details['operators'][0]['period_token']},status=201)
+ admin.call('wasooli_collect',payment_for(other,today),status=201)
+ admin.call('approve_munshi_submission',{'id':pending['id']},status=201)
+ invoice=admin.call('unified_delivery',params={'id':shared})
+ assert sorted(r['dated'] for r in invoice['receipts'])==[yesterday,today]
+ assert all(line['bilty_balance']==40000 for line in invoice['lines'])
+ error=admin.call('wasooli_collect',payment_for(other,yesterday),status=422)
+ assert 'Cash receiving date cannot be earlier' in error['error']
+ assert admin.call('wasooli_customer',params={'account_id':other})['summary']['outstanding']==40000
  print('PASS: wasooli route filters, oldest-first payments, one custody entry, history, credit, permissions and idempotent rollback')
 if __name__=='__main__':main(check)

@@ -13,6 +13,17 @@ try {
   await page.goto(process.env.APG_TEST_URL+'/?view=booking');
   await page.getByRole('button',{name:'New booking',exact:true}).click();
   const booking = page.locator('#booking-add-form');
+  await booking.waitFor();
+  assert.deepEqual(await booking.locator('.booking-fields [name]').evaluateAll(fields=>fields.map(field=>field.name)),[
+    'station_id','bilty','qty','detail','sender','sender_phone','receiver','receiver_phone',
+    'freight','labour','godown','expense','advance','cash_account_id'
+  ]);
+  assert.equal(await booking.locator('input[name=dated]').getAttribute('type'),'hidden');
+  assert.equal(await booking.getByLabel('Truck rent (Rs)').getAttribute('name'),'freight');
+  for (const person of ['sender','receiver']) {
+    const boxes = await Promise.all([person,person+'_phone'].map(name=>booking.locator(`input[name=${name}]`).boundingBox()));
+    assert.equal(boxes[0].y,boxes[1].y);
+  }
   const station = await booking.locator('select[name=station_id] option').nth(1).getAttribute('value');
   await booking.locator('select[name=station_id]').selectOption(station);
   for (const [name,value] of Object.entries({bilty:'BROWSER-BK-1', sender:'Test sender', receiver:'Test receiver', detail:'Boxes',freight:'1000',expense:'100',advance:'25'})) {
@@ -25,7 +36,19 @@ try {
   await booking.locator('input[name=advance]').fill('25');
   await booking.getByRole('button',{name:'Save booking'}).click();
   await page.getByText('Bilty BROWSER-BK-1',{exact:true}).waitFor();
-  assert.equal(await page.locator('.booking-overview .booking-highlights > div').filter({has:page.getByText('Rent',{exact:true})}).locator('strong').innerText(),'Rs 1,000');
+  const summary = page.locator('.booking-overview .booking-highlights');
+  assert.deepEqual(await summary.nth(0).locator('span').allTextContents(),[
+    'Rent','Labour charges','Godown charges','Bilty kharcha','Bilties / quantity'
+  ]);
+  assert.deepEqual(await summary.nth(0).locator('strong').allTextContents(),[
+    'Rs 1,000','Rs 0','Rs 0','Rs 100','1 / 1'
+  ]);
+  assert.deepEqual(await summary.nth(1).locator('span').allTextContents(),[
+    'All total','Driver total','Advance','Due from driver'
+  ]);
+  assert.deepEqual(await summary.nth(1).locator('strong').allTextContents(),[
+    'Rs 1,100','Rs 750','Rs 25','Rs 225'
+  ]);
   await page.locator('#main').getByRole('button',{name:'Booking Delivery',exact:true}).click();
   await page.getByRole('button',{name:'Add vehicle',exact:true}).click();
   const dispatch = page.locator('#booking-dispatch-form');

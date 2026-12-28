@@ -952,8 +952,24 @@ function bookingHighlights(t, count) {
 }
 function bookingStationOverview(rows) {
   const selected=bookingStation?rows.filter(row=>String(row.id)===bookingStation):rows;
+  const t=bookingPreviewTotals(selected);
+  const count=selected.reduce((sum,row)=>sum+Number(row.bilties),0);
+  const allTotal=t.total+t.expense;
+  const card=(label,value,highlight=false)=>`<div${highlight?' class="booking-highlight-total"':''}><span>${label}</span><strong>${value}</strong></div>`;
   return `<section class="panel booking-overview"><div class="panel-head"><h2>${bookingGoodsStatus==='all'?'All booked goods':bookingGoodsStatus==='dispatched'?'Dispatched goods':'Awaiting dispatch'}</h2><span>${selected.length} stations</span></div>
-    ${bookingHighlights(bookingPreviewTotals(selected),selected.reduce((sum,row)=>sum+Number(row.bilties),0))}
+    <div class="booking-highlights booking-summary-charges">
+      ${card('Rent',cash(t.freight))}
+      ${card('Labour charges',cash(t.labour))}
+      ${card('Godown charges',cash(t.godown))}
+      ${card('Bilty kharcha',cash(t.expense))}
+      ${card('Bilties / quantity',`${num(count)} / ${num(t.qty)}`)}
+    </div>
+    <div class="booking-highlights booking-summary-balances">
+      ${card('All total',cash(allTotal),true)}
+      ${card('Driver total',cash(t.driver_total))}
+      ${card('Advance',cash(t.advance))}
+      ${card(t.driver_net<0?'Pay driver':'Due from driver',cash(Math.abs(t.driver_net)),true)}
+    </div>
     <div class="booking-stations"><button type="button" class="btn booking-station ${!bookingStation?'primary':''}" data-action="booking-station" data-id=""><strong>All stations</strong></button>
     ${rows.map(row=>`<button type="button" class="btn booking-station ${String(row.id)===bookingStation?'primary':''}" data-action="booking-station" data-id="${row.id}"><strong>${esc(row.name)}</strong><span>${num(row.bilties)} bilties · ${num(row.qty)} items</span><b>${cash(Number(row.freight)+Number(row.labour)+Number(row.godown))}</b></button>`).join('')}</div></section>`;
 }
@@ -1002,15 +1018,31 @@ async function bookingForm(dispatch) {
   const data = await api('booking_workspace',null,{});
   const station = selectField('station_id','Destination station *',[['','Choose station'],...data.stations.filter(s=>s.status==='A').map(s=>[s.id,s.name])],bookingStation,true);
   const account = selectField('cash_account_id','Cash / bank account *',data.cash_accounts.map(a=>[a.id,a.name]),'1-101-001',true);
-  const date = field('dated',dispatch?'Dispatch / settlement date *':'Booking date *',today(),'date',`required max="${today()}"`);
+  const date = field('dated','Dispatch / settlement date *',today(),'date',`required max="${today()}"`);
   const contact = (name,label)=>field(name,label,'','tel','maxlength="40"');
+  const bookingContact = (name,label) => `<div class="booking-contact">
+      ${field(name,`${label} name *`,'','text','required maxlength="120"')}
+      ${field(`${name}_phone`,`${label} mobile`,'','tel','maxlength="40"')}
+    </div>`;
   const fields = dispatch
     ? [date,station,field('truck','Truck number *','','text','required maxlength="60"'),field('driver','Driver name *','','text','required maxlength="100"'),contact('driver_mobile','Driver mobile'),field('driver_cnic','Driver CNIC'),field('challan','Challan number'),account,field('remarks','Remarks','','text','maxlength="500"',true)]
-    : [field('bilty','Bilty number *','','text','required maxlength="60"'),station,date,field('qty','Quantity *','1','number','required min="1" max="1000000" step="1"'),field('sender','Sender name *','','text','required maxlength="120"'),contact('sender_phone','Sender phone'),field('receiver','Receiver name *','','text','required maxlength="120"'),contact('receiver_phone','Receiver phone'),field('detail','Goods details *','','text','required maxlength="500"',true),bookingAmount('expense','Bilty kharcha (Rs)'),bookingAmount('freight','Bilty amount (Rs)'),bookingAmount('labour','Labour charges (Rs)'),bookingAmount('godown','Godown charges (Rs)'),bookingAmount('advance','Bilty amount received in advance (Rs)'),account,
-      '<div class="field wide booking-advance"><label class="booking-choice"><input id="booking-full-advance" type="checkbox"> Full bilty amount received in advance</label><output id="booking-freight-remaining" aria-live="polite"></output></div>'];
+    : [station,
+      field('bilty','Bilty number *','','text','required maxlength="60"'),
+      field('qty','Quantity *','1','number','required min="1" max="1000000" step="1"'),
+      field('detail','Goods details *','','text','required maxlength="500"'),
+      bookingContact('sender','Sender'),
+      bookingContact('receiver','Receiver'),
+      bookingAmount('freight','Truck rent (Rs)'),
+      bookingAmount('labour','Labour charges (Rs)'),
+      bookingAmount('godown','Godown charges (Rs)'),
+      bookingAmount('expense','Bilty kharcha (Rs)'),
+      bookingAmount('advance','Bilty amount advance (Rs)'),
+      account,
+      '<div class="field wide booking-advance"><label class="booking-choice"><input id="booking-full-advance" type="checkbox"> Full bilty amount received in advance</label><output id="booking-freight-remaining" aria-live="polite"></output></div>',
+    ];
   const id = dispatch ? 'booking-dispatch-form' : 'booking-add-form';
   modal(dispatch?'Booking Delivery':'New booking',dispatch?'Choose a vehicle and the bilties it will carry.':'Record the goods, booking expense and any freight advance received.',
-    `<form id="${id}"><div class="form-grid booking-fields">${fields.join('')}</div>
+    `<form id="${id}">${dispatch?'':`<input type="hidden" name="dated" value="${today()}">`}<div class="form-grid booking-fields">${fields.join('')}</div>
     ${dispatch ? '<section id="booking-driver-balance" aria-live="polite"></section><section id="booking-dispatch-items" aria-live="polite"></section><section id="booking-review" aria-live="polite"></section>' : ''}
     <p class="note-box warning" data-form-error hidden></p><div class="form-actions">
     ${btn('Cancel','close-modal')}<button class="btn primary" type="submit">${dispatch?'Review settlement':'Save booking'}</button></div></form>`);
@@ -1026,13 +1058,14 @@ async function bookingForm(dispatch) {
       advance.max=freight.value || '0';
       const remaining=Math.round(Number(freight.value)*100)-Math.round(Number(advance.value)*100);
       $('#booking-freight-remaining',form).textContent=remaining<0
-        ? 'Advance cannot exceed the bilty amount.'
-        : 'Bilty amount left to collect: '+cash(remaining);
+        ? 'Advance cannot exceed the truck rent.'
+        : 'Truck rent left to collect: '+cash(remaining);
     };
     fullAdvance.addEventListener('change',updateAdvance);
     freight.addEventListener('input',updateAdvance);
     advance.addEventListener('input',updateAdvance);
     updateAdvance();
+    form.elements.station_id.focus();
   }
   if(dispatch){
     form.addEventListener('change', async event=>{
@@ -1700,7 +1733,14 @@ async function showCashBookEntry(source,accountId,rowId) {
  const delivery=d.delivery?`<section class="panel" style="padding:16px;margin:16px 0"><h3>${esc(d.delivery.delivery_reference||d.delivery.reference)}</h3>${deliveryFacts([['Receiver',d.delivery.receiver||'—'],['Mobile',d.delivery.mobile||'—'],['CNIC',d.delivery.cnic||'—'],['Delivery date',fmtdate(d.delivery.delivery_dated||d.delivery.dated)],...(d.receipts?.length?[['Received date',fmtdate(d.receipts[0].dated)]]:[])])}${d.delivery.delivery_remarks?`<p class="note">${esc(d.delivery.delivery_remarks)}</p>`:''}</section>`:'';
  const items=d.items?.length?dailyDeliveryGrid(d.items,d.receipts?.[0]?.dated||''):'';
  const voucherLines=`<h3>Voucher entries</h3><div class="table-scroll"><table><thead><tr><th>Account</th><th class="number">Debit</th><th class="number">Credit</th></tr></thead><tbody>${v.lines.map(l=>`<tr><td>${esc(l.account)}<small>${esc(l.account_id)}</small></td><td class="number">${l.debit?cash(l.debit):'—'}</td><td class="number">${l.credit?cash(l.credit):'—'}</td></tr>`).join('')}</tbody></table></div>`;
- modal(esc(v.reference),`${fmtdate(v.dated)} · ${kind}`,facts+delivery+items+voucherLines,btn('Close','close-modal'));
+ const b=d.booking;
+ const booking=b?`<section class="panel" style="padding:16px;margin:16px 0"><h3>Booking BK-${num(b.id)}</h3>${deliveryFacts([
+  ['Bilty number',b.bilty],['Destination station',b.station],['Quantity',num(b.qty)],['Goods details',b.detail],
+  ['Sender',b.sender],['Sender mobile',b.sender_phone||'—'],['Receiver',b.receiver],['Receiver mobile',b.receiver_phone||'—'],
+  ['Truck rent',cash(b.freight)],['Labour charges',cash(b.labour)],['Godown charges',cash(b.godown)],
+  ['Bilty kharcha',cash(b.expense)],['Bilty amount advance',cash(b.advance)]
+ ])}</section>`:'';
+ modal(esc(v.reference),`${fmtdate(v.dated)} · ${kind}`,facts+booking+delivery+items+voucherLines,btn('Close','close-modal'));
 }
 async function settings() {
   let [d, areas, expenses] = await Promise.all([api("settings"), api("workspace_areas"), isSuper()?api("expense_settings"):Promise.resolve(null)]);

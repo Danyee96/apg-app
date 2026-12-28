@@ -366,7 +366,8 @@ try {
    $delivery=one('SELECT id,reference,dated,receiver,mobile,cnic,remarks delivery_remarks FROM deliveries WHERE reference=?',[$match[0]]);
    if($delivery)$items=query("SELECT b.delivery_item_id,b.bilty,b.party_to,b.bilty_amount,b.godown,b.advance,b.bilty_due,b.service_due,COALESCE(b.service_advance,i.service_advance,0) service_advance,a.name customer,di.discount,di.loading_charge,s.dated arrival_date,s.reference arrival_reference,st.name station,di.bilty_received,di.service_received,i.qty,i.detail,d.reference delivery_reference FROM delivery_cash_lines b JOIN deliveries d ON d.id=b.delivery_id JOIN accounts a ON a.id=b.account_id JOIN delivery_items di ON di.id=b.delivery_item_id JOIN items i ON i.id=di.item_id JOIN shipments s ON s.id=i.shipment_id LEFT JOIN stations st ON st.id=s.station_id WHERE b.delivery_id=? ORDER BY b.delivery_item_id",[$delivery['id']]);
   }
-  response(['source'=>'New app','account_id'=>$accountId,'voucher'=>$voucher,'delivery'=>$delivery,'items'=>$items,'receipts'=>$receipts]);
+  $booking=in_array($voucher['kind'],['PV','RV'],true)?one('SELECT b.id,b.bilty,b.qty,b.detail,b.sender,b.sender_phone,b.receiver,b.receiver_phone,b.freight,b.labour,b.godown,b.expense,b.advance,s.name station FROM booking_goods b JOIN stations s ON s.id=b.station_id WHERE b.'.($voucher['kind']==='PV'?'expense_voucher_id':'advance_voucher_id').'=?',[$voucher['id']]):null;
+  response(['source'=>'New app','account_id'=>$accountId,'voucher'=>$voucher,'delivery'=>$delivery,'items'=>$items,'receipts'=>$receipts,'booking'=>$booking]);
  }
  if($action==='financial_report'&&$method==='GET'){
   $report=text($_GET,'report',24,true);if(!in_array($report,['trial','balances','daybook','journal','vouchers','profit'],true))fail('Choose an available report.');

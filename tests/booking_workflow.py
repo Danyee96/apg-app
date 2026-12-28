@@ -44,6 +44,15 @@ def check(base, database, password):
     def balance():
         return call('ledger', account_id=cash, to=dated)['closing']
 
+    def booking_account_balance(account_id):
+        with sqlite3.connect(database) as db:
+            return db.execute(
+                'SELECT COALESCE(SUM(debit-credit),0) FROM voucher_lines WHERE account_id=?',
+                (account_id,),
+            ).fetchone()[0]
+
+    original_receivable = booking_account_balance('1-BKG-001')
+    original_advance = booking_account_balance('2-204-BKG')
     original = balance()
     payload = {'dated': dated, 'station_id': station, 'bilty': 'BK-HTTP-1', 'sender': 'Test sender',
                'receiver': 'Test receiver', 'qty': 5, 'detail': 'Boxes', 'expense': '100',
@@ -52,6 +61,16 @@ def check(base, database, password):
     booking = call('booking_goods_save', payload)
     assert call('booking_goods_save', payload)['replayed']
     assert balance() == original - 7500
+    cash_rows = call('ledger', account_id=cash, to=dated, **{'from': dated})['rows']
+    movements = [row for row in cash_rows if f"BK-{booking['id']} · {payload['bilty']}" in row['memo']]
+    assert sorted((row['kind'], row['debit'], row['credit']) for row in movements) == [
+        ('PV', 0, 10000), ('RV', 2500, 0)
+    ]
+    for row in movements:
+        detail = call('cash_book_entry', source='New app', account_id=cash, row_id=row['row_id'])['booking']
+        assert detail['id'] == booking['id'] and detail['bilty'] == payload['bilty']
+        assert detail['qty'] == 5 and detail['detail'] == 'Boxes'
+        assert detail['expense'] == 10000 and detail['advance'] == 2500
     workspace = call('booking_workspace', search=payload['bilty'], station_id=station)
     assert [row['id'] for row in workspace['rows']] == [booking['id']]
     assert next(row for row in workspace['station_totals'] if row['id'] == station)['qty'] == 5
@@ -86,11 +105,8 @@ def check(base, database, password):
     assert not call('booking_ledger', search='Test driver', status='outstanding')['rows']
     details = call('booking_dispatch_detail', id=saved['id'])
     assert [r['amount'] for r in details['receipts']] == [20000, 12500]
-    with sqlite3.connect(database) as db:
-        assert db.execute("SELECT SUM(debit-credit) FROM voucher_lines WHERE account_id='1-BKG-001'").fetchone()[0] == 0
-
-    with sqlite3.connect(database) as db:
-        assert db.execute("SELECT SUM(debit-credit) FROM voucher_lines WHERE account_id='2-204-BKG'").fetchone()[0] == 0
+    assert booking_account_balance('1-BKG-001') == original_receivable
+    assert booking_account_balance('2-204-BKG') == original_advance
     operator_password = 'Test-booking-password-0987'
     operator = call('save_user', {'username': 'booking-munshi', 'full_name': 'Booking Munshi',
                                   'role': 'operations', 'permissions': ['booking.view', 'booking.create'],

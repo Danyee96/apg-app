@@ -11,11 +11,14 @@ try {
   await page.locator('#auth-form button[type=submit]').click();
   await page.locator('#nav-booking').waitFor({state:'attached'});
   await page.goto(process.env.APG_TEST_URL+'/?view=booking');
+  const awaiting = page.getByRole('button',{name:/^Awaiting dispatch ·/});
+  await awaiting.waitFor();
+  assert.equal(await awaiting.getAttribute('aria-pressed'),'true');
   await page.getByRole('button',{name:'New booking',exact:true}).click();
   const booking = page.locator('#booking-add-form');
   await booking.waitFor();
   assert.deepEqual(await booking.locator('.booking-fields [name]').evaluateAll(fields=>fields.map(field=>field.name)),[
-    'station_id','bilty','qty','detail','sender','sender_phone','receiver','receiver_phone',
+    'station_id','bilty','sender','sender_phone','receiver','receiver_phone','qty','detail',
     'freight','labour','godown','expense','advance','cash_account_id'
   ]);
   assert.equal(await booking.locator('input[name=dated]').getAttribute('type'),'hidden');
@@ -44,10 +47,10 @@ try {
     'Rs 1,000','Rs 0','Rs 0','Rs 100','1 / 1'
   ]);
   assert.deepEqual(await summary.nth(1).locator('span').allTextContents(),[
-    'All total','Driver total','Advance','Due from driver'
+    'All total','Safi kiraya','Driver total','Advance','Due from driver'
   ]);
   assert.deepEqual(await summary.nth(1).locator('strong').allTextContents(),[
-    'Rs 1,100','Rs 750','Rs 25','Rs 225'
+    'Rs 1,100','Rs 850','Rs 875','Rs 25','Rs 225'
   ]);
   await page.locator('#main').getByRole('button',{name:'Booking Delivery',exact:true}).click();
   await page.getByRole('button',{name:'Add vehicle',exact:true}).click();

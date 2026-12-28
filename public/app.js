@@ -892,7 +892,7 @@ function shipmentTable(rows, withKind = true, showTruckRent = false) {
     ? `<div class="table-scroll shipment-list-table"><table><thead><tr><th>Reference</th><th>Date</th><th>Station / truck</th><th class="number">Bilties</th>${withKind ? '<th class="number">Bilty total</th>' : "<th>Type</th>"}${showTruckRent ? '<th class="number">Truck rent balance</th>' : ''}<th></th></tr></thead><tbody>${rows.map((r) => `<tr><td><button class="link" data-action="shipment" data-id="${r.id}">${esc(r.reference)}</button>${r.legacy_id ? "<small>Original record</small>" : ""}</td><td>${fmtdate(r.dated)}</td><td><strong>${esc(r.station || "Not recorded")}</strong><small>${esc(r.truck || "No truck recorded")}</small></td><td class="number">${num(r.item_count)}</td><td class="${withKind ? "number" : ""}">${withKind ? cash(r.total) : tag(r.kind === "incoming" ? "Incoming" : "Booking", r.kind === "incoming" ? "green" : "")}</td>${showTruckRent ? `<td class="number"><strong>${cash(Number(r.truck_rent||0))}</strong></td>` : ""}<td><button class="icon-btn" data-action="shipment" data-id="${r.id}" aria-label="Open shipment ${esc(r.reference)}">${icon("chevron")}</button></td></tr>`).join("")}</tbody></table></div><div class="shipment-mobile-list">${rows.map(r=>`<button type="button" class="shipment-mobile-card" data-action="shipment" data-id="${r.id}" aria-label="Open shipment ${esc(r.reference)}"><span class="shipment-mobile-header"><strong>${esc(r.reference)}</strong><span>${fmtdate(r.dated)}</span></span><span class="shipment-mobile-location"><strong>${esc(r.station||'Not recorded')}</strong><span>${esc(r.truck||'No truck recorded')}</span></span><span class="shipment-mobile-facts"><span><small>Bilties</small><b>${num(r.item_count)}</b></span><span><small>${withKind?'Bilty total':'Type'}</small><b>${withKind?cash(r.total):esc(r.kind==='incoming'?'Incoming':'Booking')}</b></span>${showTruckRent?`<span><small>Truck rent balance</small><b>${cash(Number(r.truck_rent||0))}</b></span>`:''}</span><span class="shipment-mobile-open">View details ${icon('chevron')}</span></button>`).join('')}</div>`
     : empty();
 }
-let bookingTab = 'goods', bookingStation = '', bookingSearch = '', bookingDriverSearch = '', bookingDriverStatus = '', bookingGoodsStatus = 'all', bookingTripSearch = '', bookingTripStatus = '';
+let bookingTab = 'goods', bookingStation = '', bookingSearch = '', bookingDriverSearch = '', bookingDriverStatus = '', bookingGoodsStatus = 'awaiting', bookingTripSearch = '', bookingTripStatus = '';
 
 function bookingTabButton(value, label) {
   return `<button type="button" class="btn ${bookingTab === value ? 'primary' : ''}" data-action="booking-tab" data-id="${value}" aria-pressed="${bookingTab === value}">${label}</button>`;
@@ -935,7 +935,7 @@ function bookingPreviewTotals(rows) {
     total.commission+=Number(row.commission??Math.round(Number(row.freight)*.15));
   }
   total.our_total=total.commission+total.labour+total.godown;
-  total.driver_total=total.freight-total.commission-total.expense;
+  total.driver_total=total.freight-total.commission;
   total.driver_net=total.our_total+total.expense-total.advance;
   total.total=total.freight+total.labour+total.godown;
   return total;
@@ -945,7 +945,7 @@ function bookingHighlights(t, count) {
     <div><span>Bilties / quantity</span><strong>${(count==null?'—':num(count))} / ${num(t.qty)}</strong></div>
     <div><span>Rent</span><strong>${cash(t.freight)}</strong></div>
     <div><span>Total goods charges</span><strong>${cash(t.total)}</strong></div>
-    <div><span>Driver total</span><strong>${cash(t.driver_total)}</strong><small>Freight less commission and kharcha</small></div>
+    <div><span>Driver total</span><strong>${cash(t.driver_total)}</strong><small>Freight less 15% commission</small></div>
     <div><span>Our total</span><strong>${cash(t.our_total)}</strong><small>Commission, labour and godown</small></div>
     <div><span>${t.driver_net<0?'Pay driver':'Due from driver'}</span><strong>${cash(Math.abs(t.driver_net))}</strong><small>Includes kharcha reimbursement, less advance</small></div>
   </div>`;
@@ -966,7 +966,8 @@ function bookingStationOverview(rows) {
     </div>
     <div class="booking-highlights booking-summary-balances">
       ${card('All total',cash(allTotal),true)}
-      ${card('Driver total',cash(t.driver_total))}
+      ${card('Safi kiraya',cash(t.driver_total))}
+      ${card('Driver total',cash(t.driver_total+t.advance))}
       ${card('Advance',cash(t.advance))}
       ${card(t.driver_net<0?'Pay driver':'Due from driver',cash(Math.abs(t.driver_net)),true)}
     </div>
@@ -990,7 +991,7 @@ function bookingDeliveryOverview(result) {
       <div><span>Cash received</span><strong>${cash(summary.collected)}</strong></div>
       <div><span>Paid to drivers</span><strong>${cash(summary.paid_to_driver)}</strong></div>
       <div><span>Our total</span><strong>${cash(t.our_total)}</strong><small>Commission, labour and godown</small></div>
-      <div><span>Driver total</span><strong>${cash(t.driver_total)}</strong><small>Freight less commission and kharcha</small></div>
+      <div><span>Driver total</span><strong>${cash(t.driver_total)}</strong><small>Freight less 15% commission</small></div>
       <div><span>Total goods charges</span><strong>${cash(t.total)}</strong></div>
     </div>
     <div class="booking-stations booking-trip-stations"><button type="button" class="btn ${!bookingStation?'primary':''}" data-action="booking-station" data-id="">All stations</button>
@@ -1028,10 +1029,10 @@ async function bookingForm(dispatch) {
     ? [date,station,field('truck','Truck number *','','text','required maxlength="60"'),field('driver','Driver name *','','text','required maxlength="100"'),contact('driver_mobile','Driver mobile'),field('driver_cnic','Driver CNIC'),field('challan','Challan number'),account,field('remarks','Remarks','','text','maxlength="500"',true)]
     : [station,
       field('bilty','Bilty number *','','text','required maxlength="60"'),
-      field('qty','Quantity *','1','number','required min="1" max="1000000" step="1"'),
-      field('detail','Goods details *','','text','required maxlength="500"'),
       bookingContact('sender','Sender'),
       bookingContact('receiver','Receiver'),
+      field('qty','Quantity *','1','number','required min="1" max="1000000" step="1"'),
+      field('detail','Goods details *','','text','required maxlength="500"'),
       bookingAmount('freight','Truck rent (Rs)'),
       bookingAmount('labour','Labour charges (Rs)'),
       bookingAmount('godown','Godown charges (Rs)'),

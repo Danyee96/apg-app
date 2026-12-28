@@ -51,7 +51,7 @@ function booking_totals(array $rows): array {
  $totals['freight_remaining']=$totals['freight']-$totals['advance'];
  $totals['total']=$totals['freight']+$totals['labour']+$totals['godown'];
  $totals['our_total']=$totals['commission']+$totals['labour']+$totals['godown'];
- $totals['driver_total']=$totals['freight']-$totals['commission']-$totals['expense'];
+ $totals['driver_total']=$totals['freight']-$totals['commission'];
  $totals['driver_gross']=$totals['expense']+$totals['our_total'];
  $totals['driver_net']=$totals['driver_gross']-$totals['advance'];
  return $totals;
@@ -85,6 +85,8 @@ function booking_dispatch_selection(array $p,int $station,string $dated): array 
  return $rows;
 }
 function booking_review_version(array $rows,int $station,string $dated,array $totals): string {
+ // Retain the existing review token for pending dispatches and older offline clients.
+ $totals['driver_total']-=$totals['expense'];
  return shipment_version([$station,$dated,array_column($rows,'id'),$totals]);
 }
 

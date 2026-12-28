@@ -81,6 +81,7 @@ def check(base, database, password):
     review = call('booking_review', dispatch)
     assert review['totals']['freight_remaining'] == 97500
     assert review['totals']['commission'] == 15000
+    assert review['totals']['driver_total'] == 85000
     assert review['totals']['driver_net'] == 32500
     dispatch['review_version'] = review['version']
     dispatch['cash_received'] = '125'

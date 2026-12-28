@@ -39,6 +39,8 @@ try {
   await booking.locator('input[name=advance]').fill('25');
   await booking.getByRole('button',{name:'Save booking'}).click();
   await page.getByText('Bilty BROWSER-BK-1',{exact:true}).waitFor();
+  const bookedRow = page.locator('.booking-record').filter({hasText:'Bilty BROWSER-BK-1'});
+  assert.equal(await bookedRow.getByText('Rs 1,100',{exact:true}).innerText(),'Rs 1,100');
   const summary = page.locator('.booking-overview .booking-highlights');
   assert.deepEqual(await summary.nth(0).locator('span').allTextContents(),[
     'Rent','Labour charges','Godown charges','Bilty kharcha','Bilties / quantity'
@@ -52,7 +54,7 @@ try {
   assert.deepEqual(await summary.nth(1).locator('strong').allTextContents(),[
     'Rs 1,100','Rs 850','Rs 875','Rs 25','Rs 225'
   ]);
-  await page.locator('#main').getByRole('button',{name:'Booking Delivery',exact:true}).click();
+  await page.locator('#main').getByRole('button',{name:'Outstanding Payment',exact:true}).click();
   await page.getByRole('button',{name:'Add vehicle',exact:true}).click();
   const dispatch = page.locator('#booking-dispatch-form');
   await dispatch.locator('select[name=station_id]').selectOption(station);

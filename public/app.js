@@ -914,7 +914,7 @@ async function bookingPage() {
   const isDispatch = bookingTab === 'dispatches';
   return head(isLedger?'Booking Ledger':isDispatch?'Booking Delivery':'Bookings',isLedger?'Review driver balances and record payments.':'Book goods by destination and settle selected bilties with the driver.',
     can('booking.create') ? btn('New booking','booking-add',isGoods,'plus')+' '+btn('Add vehicle','booking-dispatch-add',!isGoods,'truck') : '') +
-    `<div class="buttons booking-tabs">${bookingTabButton('goods','Booked goods')}${bookingTabButton('dispatches','Booking Delivery')}${bookingTabButton('ledger','Booking Ledger')}${bookingTabButton('original','Previous bookings')}</div>
+    `<div class="buttons booking-tabs">${bookingTabButton('goods','Booked goods')}${bookingTabButton('dispatches','Outstanding Payment')}${bookingTabButton('ledger','Booking Ledger')}${bookingTabButton('original','Previous bookings')}</div>
     ${isGoods ? `<div class="buttons booking-status-tabs">${[['awaiting','Awaiting dispatch'],['dispatched','Dispatched'],['all','All']].map(([key,label])=>`<button type="button" class="btn ${bookingGoodsStatus===key?'primary':''}" data-action="booking-goods-status" data-id="${key}" aria-pressed="${bookingGoodsStatus===key}">${label} · ${num(workspace.counts[key==='all'?'total':key])}</button>`).join('')}</div>${bookingStationOverview(workspace.station_totals)}` : ''}
     ${isDispatch ? bookingDeliveryOverview(result) : ''}
     ${isLedger ? bookingSettlementMetrics([['Driver amount due',result.summary.amount],['Received',result.summary.collected],['Outstanding',result.summary.outstanding]]) : ''}
@@ -978,7 +978,7 @@ function bookingGoodsList(rows, selectable = false) {
   return rows.length ? `<div class="booking-records">${rows.map(row => `<article class="booking-record">
     <div>${selectable ? `<label class="booking-choice"><input type="checkbox" name="items" value="${row.id}"> Bilty ${esc(row.bilty)}</label>` : `<strong>Bilty ${esc(row.bilty)}</strong>`}<small>${fmtdate(row.dated)}${row.station ? ' · '+esc(row.station) : ''}</small></div>
     <div><strong>${esc(row.sender)} → ${esc(row.receiver)}</strong>${row.sender_phone || row.receiver_phone ? `<small>${esc(row.sender_phone || '—')} → ${esc(row.receiver_phone || '—')}</small>` : ''}<small>${esc(row.detail)} · Qty ${num(row.qty)}</small></div>
-    <div><strong>${cash(Number(row.freight)+Number(row.labour)+Number(row.godown))}</strong><small>Bilty ${cash(row.freight)} · Labour ${cash(row.labour)} · Godown ${cash(row.godown)}</small><small>Kharcha ${cash(row.expense)} · Bilty advance ${cash(row.advance)}</small>${Number(row.advance)>0?`<small>Bilty amount left to collect ${cash(Number(row.freight)-Number(row.advance))}</small>`:''}</div>
+    <div><strong>${cash(Number(row.freight)+Number(row.labour)+Number(row.godown)+Number(row.expense))}</strong><small>Bilty ${cash(row.freight)} · Labour ${cash(row.labour)} · Godown ${cash(row.godown)}</small><small>Kharcha ${cash(row.expense)} · Bilty advance ${cash(row.advance)}</small>${Number(row.advance)>0?`<small>Bilty amount left to collect ${cash(Number(row.freight)-Number(row.advance))}</small>`:''}</div>
     ${selectable ? '' : tag(row.dispatch_id?'Dispatched':'Awaiting dispatch',row.dispatch_id?'green':'orange')}
   </article>`).join('')}</div>` : empty('No booked goods found.');
 }

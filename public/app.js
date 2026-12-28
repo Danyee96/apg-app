@@ -1167,17 +1167,84 @@ async function customers() {
 
 async function customerGoodsLedger() {
  const d=await api('customer_goods_ledger',null,params());listData=d;state.page=d.page;
- return head('Customer ledger','See delivered balances and approved incoming goods for each customer.')+`<section class="panel">${searchBar('Search customer, account, area or mobile…')}<p class="note" style="margin:16px 24px">Customer balance is the unpaid delivered amount shown in Daily Wasooli. Upcoming balance adds undelivered incoming bilties after their advances. Customer balance includes unpaid loading and Suzuki; undelivered incoming shows bilty and godown after advances. Customer credits are shown separately.</p><div class="table-scroll"><table><thead><tr><th>Customer</th><th>Area</th><th class="number">Customer balance</th><th class="number">Undelivered incoming</th><th class="number">Upcoming balance</th><th class="number">Customer credit</th><th></th></tr></thead><tbody>${d.rows.map(r=>`<tr><td><strong>${esc(r.name)}</strong><small>${esc(r.id)}</small></td><td>${esc(r.area||'—')}</td><td class="number">${cash(r.customer_balance)}</td><td class="number">${cash(r.incoming_balance)}</td><td class="number"><strong>${cash(r.upcoming_balance)}</strong></td><td class="number">${cash(r.credit)}</td><td><button class="btn small" data-goods-ledger="${esc(r.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>${d.rows.length?'':empty('No customers match this search.')}${pagination(d)}</section>`;
+ return head('Customer ledger','See delivered balances and approved incoming goods for each customer.')+`<section class="panel">${searchBar('Search customer, account, area or mobile…')}<p class="note" style="margin:16px 24px">Upcoming balance includes delivered and undelivered goods. Open Details for the running balance after customer credits.</p><div class="table-scroll"><table><thead><tr><th>Customer</th><th>Area</th><th class="number">Customer balance</th><th class="number">Undelivered incoming</th><th class="number">Upcoming balance</th><th class="number">Customer credit</th><th></th></tr></thead><tbody>${d.rows.map(r=>`<tr><td><strong>${esc(r.name)}</strong><small>${esc(r.id)}</small></td><td>${esc(r.area||'—')}</td><td class="number">${cash(r.customer_balance)}</td><td class="number">${cash(r.incoming_balance)}</td><td class="number"><strong>${cash(r.upcoming_balance)}</strong></td><td class="number">${cash(r.credit)}</td><td><button class="btn small" data-goods-ledger="${esc(r.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>${d.rows.length?'':empty('No customers match this search.')}${pagination(d)}</section>`;
 }
 let customerGoodsLedgerData=null;
 async function customerGoodsLedgerDetails(id){
  const d=await api('customer_goods_ledger',null,{id});const r=d.rows[0];customerGoodsLedgerData={id,data:d};
- const table=(rows,kind)=>`<div class="table-scroll"><table><thead><tr><th>Reference / date</th><th>Bilty / party to</th><th class="number">Qty</th><th class="number">Godown charges</th><th class="number">Amount</th><th class="number">Paid / advance</th><th class="number">Remaining</th><th>Details</th></tr></thead><tbody>${rows.map((x,index)=>`<tr><td>${esc(x.reference)}<small>${fmtdate(x.dated)}</small></td><td>${esc(x.bilty)}<small>${esc(x.party_to||'—')}</small></td><td class="number">${num(x.qty||0)}</td><td class="number">${cash(x.godown)}</td><td class="number">${cash(x.due)}</td><td class="number">${cash(x.received)}</td><td class="number">${cash(x.balance)}</td><td><button type="button" class="icon-btn" data-goods-ledger-bilty="${kind}" data-index="${index}" aria-label="View bilty ${esc(x.bilty)}" title="View bilty">${icon('eye')}</button></td></tr>`).join('')}</tbody></table></div>${rows.length?'':empty('No entries.')}`;
  const analytics=d.analytics;
  const lifetime=analytics?`<h3>Customer analytics · all time</h3><div class="wasooli-detail-summary">${[['Total bilties',num(analytics.bilties)],['Total quantity',num(analytics.quantity)],['Delivered bilties',num(analytics.delivered_bilties)],['Undelivered bilties',num(analytics.undelivered_bilties)],['Total bilty amount',cash(analytics.bilty_amount)],['Total godown charges',cash(analytics.godown)],['Total loading charges',cash(analytics.loading)],['Total Suzuki charges',cash(analytics.suzuki)],['Total goods charges',cash(analytics.total_amount)]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`:'';
- modal('Customer ledger · '+esc(r.name),esc(r.id),`<div class="wasooli-detail-summary"><div><span>Customer balance · delivered</span><strong>${cash(r.customer_balance)}</strong></div><div><span>Undelivered incoming</span><strong>${cash(r.incoming_balance)}</strong></div><div><span>Upcoming balance</span><strong>${cash(r.upcoming_balance)}</strong></div><div><span>Customer credit</span><strong>${cash(r.credit)}</strong></div></div>${lifetime}${customerAdvanceHistory(d)}<h3>Delivered · unpaid</h3>${table(d.delivered,'delivered')}<h3>Undelivered incoming</h3>${table(d.incoming,'incoming')}`,btn('Close','close-modal'));
+ modal('Customer ledger · '+esc(r.name),esc(r.id),`<div class="goods-statement-filters">
+  <span>Delivered due <strong>${cash(r.customer_balance)}</strong></span>
+  <span>In godown <strong>${cash(r.incoming_balance)}</strong></span>
+  <span>Customer credit <strong>${cash(r.credit)}</strong></span>
+  <div class="goods-statement-range">
+   <button type="button" class="btn small" id="goods-statement-reset">Full history</button>
+   ${['From','To'].map(label=>`<label class="filter goods-statement-date">
+    <span>${label}</span><strong data-date-value>Any date</strong>${icon('calendar')}
+    <input type="date" id="goods-statement-${label.toLowerCase()}" aria-label="${label} date">
+   </label>`).join('')}
+  </div>
+ </div><div id="goods-statement"></div>
+ ${d.advances?.length?`<details class="goods-statement-extra"><summary>Advance allocations · ${cash(d.statement.available)} available</summary>${customerAdvanceHistory(d)}</details>`:''}
+ <details class="goods-statement-extra"><summary>Customer analytics</summary>${lifetime}</details>`,btn('Close','close-modal'));
+ renderGoodsStatement();
 }
-document.addEventListener('click',event=>{const button=event.target.closest('[data-goods-ledger-bilty]');if(!button||!customerGoodsLedgerData)return;event.preventDefault();const row=customerGoodsLedgerData.data[button.dataset.goodsLedgerBilty]?.[Number(button.dataset.index)];if(!row)return;const customer=customerGoodsLedgerData.data.rows[0];modal('Bilty '+esc(row.bilty),esc(row.reference)+' · '+fmtdate(row.dated),detailCells([['Customer',customer.name],['Party from',row.party_from],['Party to',row.party_to],['Station',row.station],['Arrival date',fmtdate(row.arrival_date)],['Contact',row.contact],['Quantity',String(row.qty??'')],['Goods category',goodsCategoryLabel(row)],['Subcategory / custom type',goodsTypeLabel(row)||'—'],['Goods detail',row.detail],['City',row.city],['Bilty amount',cash(row.bilty_amount)],['Godown charges',cash(row.godown)],['Loading',cash(row.loading)],['Suzuki kiraya',cash(row.suzuki)],['Advance',cash(row.advance)],['Loading / Suzuki advance',cash(row.service_advance)],...(button.dataset.goodsLedgerBilty==='delivered'?[['Discount',cash(row.discount)],['Receiver',row.receiver],['Receiver mobile',row.receiver_mobile]]:[]),['Amount due',cash(row.due)],['Paid / advance',cash(row.received)],['Remaining',cash(row.balance)],['Remarks',row.remarks]]),`<button type="button" class="btn" data-goods-ledger="${esc(customerGoodsLedgerData.id)}">Back to customer ledger</button>${btn('Close','close-modal')}`);});
+function goodsStatementBalance(value){
+ return cash(Math.abs(value))+(value===0?'':value<0?' Cr':' Dr');
+}
+function renderGoodsStatement(){
+ const {statement}=customerGoodsLedgerData.data;
+ const from=$('#goods-statement-from').value,to=$('#goods-statement-to').value;
+ const output=$('#goods-statement');
+ for(const input of $$('.goods-statement-date input')){
+  input.parentElement.querySelector('[data-date-value]').textContent=input.value?fmtdate(input.value):'Any date';
+ }
+ $('#goods-statement-reset').classList.toggle('primary',!from&&!to);
+ $('#goods-statement-reset').setAttribute('aria-pressed',String(!from&&!to));
+ if(from&&to&&from>to){output.textContent='Choose an end date on or after the start date.';return;}
+ const rows=statement.rows.filter(row=>(!from||row.dated>=from)&&(!to||row.dated<=to));
+ const prior=from?statement.rows.filter(row=>row.dated<from).at(-1):null;
+ const opening=prior?.balance??statement.opening;
+ const closing=rows.at(-1)?.balance??opening;
+ const debit=rows.reduce((sum,row)=>sum+Number(row.debit),0);
+ const credit=rows.reduce((sum,row)=>sum+Number(row.credit),0);
+ output.innerHTML=`<div class="goods-statement-totals">
+  <div>Opening balance<strong>${goodsStatementBalance(opening)}</strong></div>
+  <div>Debit<strong>${cash(debit)}</strong></div>
+  <div>Credit<strong>${cash(credit)}</strong></div>
+  <div>Closing balance<strong>${goodsStatementBalance(closing)}</strong></div>
+ </div><div class="table-scroll"><table class="goods-statement-table">
+ <thead><tr><th>S.No</th><th>Date</th><th>Ref.</th><th>Particulars</th><th>Bilty</th><th>Qty</th><th>Godown</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+ <tbody>${rows.map((row,index)=>`<tr class="${row.collection_id?'goods-payment':''}">
+  <td>${index+1}</td><td>${fmtdate(row.dated)}</td><td>${esc(row.reference)}</td>
+  <td><strong>${esc(row.detail)}</strong>${row.note?`<small>${esc(row.note)}</small>`:''}
+  ${row.advance&&row.collection_id?`<small>Paid bills ${cash(row.applied)} · Advance ${cash(row.advance)}<br>Available now ${cash(row.remaining)}</small>`:''}
+  ${row.collection_id&&row.payment_total!==row.credit?`<small>Full payment ${cash(row.payment_total)}</small>`:''}</td>
+  <td>${row.item_id?`<button type="button" class="link" data-statement-item="${row.item_id}" aria-label="View bilty ${esc(row.bilty)}">${esc(row.bilty)} ${icon('eye')}</button>`:'—'}</td>
+  <td>${row.qty==null?'—':num(row.qty)}</td><td>${row.godown==null?'—':cash(row.godown)}</td>
+  <td>${row.debit?cash(row.debit):'—'}</td><td>${row.credit?cash(row.credit):'—'}</td><td>${goodsStatementBalance(row.balance)}</td>
+ </tr>`).join('')}</tbody></table></div>${rows.length?'':empty('No transactions in this period.')}`;
+}
+document.addEventListener('change',event=>{
+ if(event.target.matches('#goods-statement-from,#goods-statement-to'))renderGoodsStatement();
+});
+document.addEventListener('click',event=>{
+ if(event.target.closest('#goods-statement-reset')){
+  $('#goods-statement-from').value=$('#goods-statement-to').value='';
+  renderGoodsStatement();
+  return;
+ }
+ const button=event.target.closest('[data-statement-item]');
+ if(!button||!customerGoodsLedgerData)return;
+ const {data,id}=customerGoodsLedgerData;
+ for(const status of ['delivered','history','incoming']){
+  const row=data[status]?.find(item=>String(item.item_id)===button.dataset.statementItem);
+  if(!row)continue;
+  const customer=customerGoodsLedgerData.data.rows[0];modal('Bilty '+esc(row.bilty),esc(row.reference)+' · '+fmtdate(row.dated),detailCells([['Customer',customer.name],['Party from',row.party_from],['Party to',row.party_to],['Station',row.station],['Arrival date',fmtdate(row.arrival_date)],['Contact',row.contact],['Quantity',String(row.qty??'')],['Goods category',goodsCategoryLabel(row)],['Subcategory / custom type',goodsTypeLabel(row)||'—'],['Goods detail',row.detail],['City',row.city],['Bilty amount',cash(row.bilty_amount)],['Godown charges',cash(row.godown)],['Loading',cash(row.loading)],['Suzuki kiraya',cash(row.suzuki)],['Advance',cash(row.advance)],['Loading / Suzuki advance',cash(row.service_advance)],...(status!=='incoming'?[['Discount',cash(row.discount)],['Receiver',row.receiver],['Receiver mobile',row.receiver_mobile]]:[]),['Amount due',cash(row.due)],['Paid / advance',cash(row.received)],['Remaining',cash(row.balance)],['Remarks',row.remarks]]),`<button type="button" class="btn" data-goods-ledger="${esc(customerGoodsLedgerData.id)}">Back to customer ledger</button>${btn('Close','close-modal')}`);
+  break;
+ }
+});
 document.addEventListener('click',event=>{const target=event.target.closest('[data-goods-ledger]');if(!target)return;event.preventDefault();customerGoodsLedgerDetails(target.dataset.goodsLedger).catch(error=>toast(error.message));});
 
 async function temporaryCustomersPage() {

@@ -32,7 +32,16 @@ def check(base, database, password):
     assert call('wasooli_collect', payment)['replayed']
     assert call('ledger', account_id=cash)['closing'] == before + 10000000
     assert call('wasooli_customer', account_id=customer)['summary']['credit'] == 2500000
+    statement = call('customer_goods_ledger', id=customer)
+    assert statement['rows'][0]['credit']==2500000
+    assert statement['statement']['closing']==-2500000
     deliver('ADV-2', 10000)
+    statement = call('customer_goods_ledger', id=customer)['statement']
+    assert statement['closing']==-1500000 and statement['available']==1500000
+    credits = [row for row in statement['rows'] if row['credit']]
+    assert len(credits)==1 and credits[0]['credit']==10000000 and credits[0]['advance']==2500000
+    assert credits[0]['applied']==7500000 and credits[0]['remaining']==1500000
+
     summary = call('wasooli_customer', account_id=customer)['summary']
     assert summary['outstanding'] == 0 and summary['credit'] == 1500000, summary
     assert call('ledger', account_id=cash)['closing'] == before + 10000000
@@ -48,6 +57,7 @@ def check(base, database, password):
     assert corrected['summary']['advance_credit'] == 0
     assert corrected['summary']['outstanding'] == 500000
     assert call('ledger', account_id=cash)['closing'] == before + 8000000
+    assert call('customer_goods_ledger', id=customer)['statement']['closing']==500000
     print('PASS: new Wasooli advance is applied without a duplicate cash receipt')
 
 if __name__ == '__main__':

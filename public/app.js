@@ -1216,7 +1216,7 @@ function renderGoodsStatement(){
   <div>Closing balance<strong>${goodsStatementBalance(closing)}</strong></div>
  </div><div class="table-scroll"><table class="goods-statement-table">
  <thead><tr><th>S.No</th><th>Date</th><th>Ref.</th><th>Particulars</th><th>Bilty</th><th>Qty</th><th>Godown</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
- <tbody>${rows.map((row,index)=>`<tr class="${row.collection_id?'goods-payment':''}">
+ <tbody>${rows.slice().reverse().map((row,index)=>`<tr class="${row.collection_id?'goods-payment':''}">
   <td>${index+1}</td><td>${fmtdate(row.dated)}</td><td>${esc(row.reference)}</td>
   <td><strong>${esc(row.detail)}</strong>${row.note?`<small>${esc(row.note)}</small>`:''}
   ${row.advance&&row.collection_id?`<small>Paid bills ${cash(row.applied)} · Advance ${cash(row.advance)}<br>Available now ${cash(row.remaining)}</small>`:''}

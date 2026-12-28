@@ -11,51 +11,64 @@ try{
  await ops.evaluate(()=>navigate('daily-wasooli'));await ops.locator('#list-search').fill('Browser Wasooli');await ops.waitForFunction(()=>listData?.total===1);
  await ops.locator('input[data-wasooli-select]').check();await ops.locator('.wasooli-customer').waitFor();
  await ops.locator('[data-action="wasooli-receive"]').click();await ops.locator('#wasooli-form [name="delivery_received"]').fill('200');await ops.locator('#wasooli-form [type=submit]').click();await ops.waitForFunction(()=>!document.querySelector('#modal').open);
- assert.equal(await ops.locator('.approval-table').count(),0);await ops.getByRole('button',{name:'Awaiting approval',exact:true}).waitFor();assert.equal(await ops.getByRole('button',{name:'Awaiting approval',exact:true}).isDisabled(),true);assert.equal(await ops.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);assert.equal(await ops.evaluate(async id=>(await api('wasooli_customer',null,{account_id:id})).summary.outstanding,fixture.customer),55000);
+ assert.equal(await ops.locator('.approval-table').count(),0);await ops.getByRole('button',{name:'Pending cash receipt',exact:true}).waitFor();assert.equal(await ops.getByRole('button',{name:'Pending cash receipt',exact:true}).isDisabled(),true);assert.equal(await ops.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);assert.equal(await ops.evaluate(async id=>(await api('wasooli_customer',null,{account_id:id})).summary.outstanding,fixture.customer),55000);
  assert.equal(await ops.locator('nav [data-view="approvals"]').count(),0);
  const approve=async(group)=>{page.once('dialog',dialog=>dialog.accept());await page.locator('[data-approval-group="'+group+'"]').getByRole('button',{name:'Approve all'}).click();await page.getByText('No entries awaiting approval.',{exact:true}).waitFor();};
 
  // Reproduce three copies from the older deployment, while keeping the original pending.
  execFileSync('python3',['-c','import sqlite3,json,uuid,sys; db=sqlite3.connect(sys.argv[1]); row=db.execute("SELECT submitted_by,submitted_name,payload,amount FROM munshi_submissions WHERE kind=? AND status=?",("wasooli","pending")).fetchone(); p=json.loads(row[2]); p["request_key"]=str(uuid.uuid4()); db.execute("INSERT INTO munshi_submissions(kind,submitted_by,submitted_name,request_key,request_hash,payload,amount) VALUES(?,?,?,?,?,?,?)",("wasooli",row[0],row[1],p["request_key"],"old-copy",json.dumps(p),row[3])); db.commit()',process.env.APG_TEST_DATABASE]);
- await page.locator('nav [data-view="approvals"]').click();await page.getByText('Browser Wasooli customer',{exact:true}).waitFor();
- const group=page.locator('[data-approval-group="wasooli"]');assert.equal(await group.locator('tbody tr').count(),1);
- await group.getByRole('button',{name:'View duplicates',exact:true}).click();assert.equal(await group.locator('tbody tr').count(),2);
- page.once('dialog',dialog=>dialog.accept());await group.getByRole('button',{name:'Discard duplicates (1)'}).click();await group.locator('[data-approval-discard-duplicates]').waitFor({state:'detached'});
- // A saved balance version can become stale before approval. Keep the payment
- // pending and reopen it directly from the failure results.
+ await page.evaluate(()=>navigate('approvals'));
+ assert.equal(await page.locator('[data-approval-group="wasooli"]').count(),0);
+ assert.equal(await page.evaluate(async()=> (await api('approvals')).rows.some(r=>r.kind==='wasooli')),false);
+ await page.evaluate(async id=>{dailyOperator=id;await navigate('daily-expense');},fixture.operator);
+ const group=page.locator('#pending-wasooli');
+ const receive=async()=>{
+  await page.locator('[data-action="daily-clear"]').first().click();
+  await page.locator('#daily-clear-form [type=submit]').click();
+ };
+ await group.getByText('Browser Wasooli customer').first().waitFor();
+ assert.equal(await group.locator('tbody tr').count(),1);
+ await group.getByRole('button',{name:'View duplicates',exact:true}).click();
+ await group.locator('tbody tr').nth(1).waitFor();
+ page.once('dialog',dialog=>dialog.accept());await group.getByRole('button',{name:'Discard duplicates (1)'}).click();
+ await group.locator('[data-action="daily-remove-copies"]').waitFor({state:'detached'});
  execFileSync('python3',['-c','import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute("UPDATE munshi_submissions SET payload=json_set(payload,?,?) WHERE kind=? AND status=?",("$.balance_version","stale-fixture","wasooli","pending")); db.commit()',process.env.APG_TEST_DATABASE]);
- await page.reload();await group.getByRole('button',{name:'Approve all'}).waitFor();
- page.once('dialog',dialog=>dialog.accept());await group.getByRole('button',{name:'Approve all'}).click();
- const results=page.locator('#modal');
- await results.getByText(/Customer balances changed/).waitFor();
- await results.getByRole('button',{name:'Review entry'}).click();
- await results.getByText(/The customer balance changed after submission/).waitFor();
- await page.locator('#wasooli-form').waitFor();assert.equal(await page.locator('#wasooli-form [name="delivery_received"]').inputValue(),'200');
- await page.locator('#wasooli-form [name="delivery_received"]').fill('250');await page.locator('#wasooli-form [type=submit]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open);assert.equal(await page.evaluate(async id=>(await api('wasooli_customer',null,{account_id:id})).summary.outstanding,fixture.customer),55000);await approve('wasooli');
- assert.equal(await page.evaluate(async id=>(await api('daily_expense',null,{operator_id:id})).totals.received,fixture.operator),25000);
+ await page.reload();await group.waitFor();
+ await receive();
+ await page.locator('#daily-form-error').filter({hasText:/Customer balances changed/}).waitFor();
+ await page.locator('#daily-clear-form [data-action="close-modal"]').click();
+ await group.getByRole('button',{name:'Edit',exact:true}).click();
+ await page.getByText(/The customer balance changed after submission/).waitFor();
+ assert.equal(await page.locator('#wasooli-form [name="delivery_received"]').inputValue(),'200');
+ await page.locator('#wasooli-form [name="delivery_received"]').fill('250');
+ await page.locator('#wasooli-form [type=submit]').click();
+ await group.getByText('Rs 250',{exact:true}).first().waitFor();
+ assert.equal(await page.evaluate(async()=> (await api('munshi_settlement_preview',null,{operator_id:dailyOperator})).received),25000);
+ assert.equal(await page.evaluate(async id=>(await api('wasooli_customer',null,{account_id:id})).summary.outstanding,fixture.customer),55000);
+ assert.equal(await page.evaluate(async id=>(await api('daily_expense',null,{operator_id:id})).totals.received,fixture.operator),0);
+ await receive();
+ await group.waitFor({state:'detached'});
  assert.equal(await page.evaluate(async id=>(await api('wasooli_customer',null,{account_id:id})).summary.outstanding,fixture.customer),30000);
+ assert.equal(await page.locator('#pending-wasooli [data-action="review-munshi-submission"]').count(),0);
  await ops.bringToFront();await ops.evaluate(async()=>{document.activeElement?.blur();await refreshSharedWorkspace();});await ops.getByRole('button',{name:'Receive cash',exact:true}).waitFor();
  assert.match(await ops.locator('.wasooli-customer .wasooli-due > strong').innerText(),/Rs 300/);
  assert.equal(await ops.locator('input[data-wasooli-select]').isChecked(),true);
  await page.evaluate(()=>refreshSharedWorkspace());
- await ops.getByRole('button',{name:'Receive cash',exact:true}).click();await ops.locator('#wasooli-form [name="delivery_received"]').fill('300');await ops.locator('#wasooli-form [type=submit]').click();await ops.getByRole('button',{name:'Awaiting approval',exact:true}).waitFor();
+ await ops.getByRole('button',{name:'Receive cash',exact:true}).click();await ops.locator('#wasooli-form [name="delivery_received"]').fill('300');await ops.locator('#wasooli-form [type=submit]').click();await ops.getByRole('button',{name:'Pending cash receipt',exact:true}).waitFor();
  await page.evaluate(()=>refreshSharedWorkspace());
- const refresh=page.getByRole('button',{name:'Refresh now',exact:true});
- await refresh.waitFor();
- assert.equal(await group.locator('tbody tr').count(),0);
- await refresh.click();
- await page.getByText('Browser Wasooli customer',{exact:true}).waitFor();
- assert.equal(await refresh.count(),0);
- await approve('wasooli');
+ await page.locator('[data-action="daily-refresh"]').click();
+ await group.getByText('Browser Wasooli customer').first().waitFor();
+ await receive();
+ await group.waitFor({state:'detached'});
  await ops.bringToFront();await ops.evaluate(async()=>{document.activeElement?.blur();await refreshSharedWorkspace();});
  await ops.locator('.wasooli-customer').waitFor({state:'detached'});assert.equal(await ops.locator('#wasooli-selection-count').innerText(),'0 selected');
 
 
- await page.reload();await page.getByText('No entries awaiting approval.',{exact:true}).waitFor();
+ await page.evaluate(()=>navigate('approvals'));await page.getByText('No entries awaiting approval.',{exact:true}).waitFor();
  await ops.evaluate(()=>navigate('daily-expense'));await ops.locator('[data-action="daily-expense-new"]').click();
  await ops.locator('#daily-expense-form [name="title"]').fill('Browser expense');await ops.locator('#daily-expense-form [name="amount"]').fill('50');await ops.locator('#daily-expense-form [type=submit]').click();await ops.getByText('Browser expense',{exact:true}).waitFor();
  await page.reload();await page.getByText('No entries awaiting approval.',{exact:true}).waitFor();
- assert.equal(await page.locator('[data-approval-group]').count(),2);
+ assert.equal(await page.locator('[data-approval-group]').count(),1);
  await page.evaluate(()=>navigate('daily-expense'));await page.locator('[data-action="daily-clear"]').first().click();await page.locator('#daily-clear-form [type=submit]').click();
  await page.waitForFunction(()=>!document.querySelector('#modal').open);
  assert.equal(await page.evaluate(async id=>(await api('daily_expense',null,{operator_id:id})).totals.balance,fixture.operator),0);
@@ -72,5 +85,5 @@ try{
  await page.reload();const bookingGroup=page.locator('[data-approval-group="bookings"]');await bookingGroup.getByText('BROWSER-APPROVAL-BK · Demo receiver',{exact:true}).waitFor();
  await bookingGroup.getByRole('button',{name:'More details',exact:true}).click();await page.locator('#munshi-approval-form [name="freight"]').fill('750');await page.locator('#munshi-approval-form [type=submit]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open);const before=await page.evaluate(()=>api('booking_workspace',null,{search:'BROWSER-APPROVAL-BK'}));assert.equal(before.total,0);await approve('bookings');
  const bookings=await page.evaluate(()=>api('booking_workspace',null,{search:'BROWSER-APPROVAL-BK'}));assert.equal(bookings.rows[0].freight,75000);
- assert.deepEqual(errors,[]);console.log('PASS: mobile Munshi submission, central admin approval, edited collections and expenses, legacy delivery review and ledger reconciliation');
+ assert.deepEqual(errors,[]);console.log('PASS: mobile Munshi submission, pending edits and cash receipt, edited expenses, legacy delivery review and ledger reconciliation');
 }finally{await browser.close();}

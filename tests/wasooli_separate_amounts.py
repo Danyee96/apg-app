@@ -2,6 +2,7 @@
 import datetime,http.cookiejar,json,sqlite3,urllib.error,urllib.parse,urllib.request,uuid
 from zoneinfo import ZoneInfo
 from integration import main
+from wasooli_fixtures import historic_open_collection
 
 def check(base,database,password):
  class Client:
@@ -33,7 +34,7 @@ def check(base,database,password):
   for i in range(2):
    repeated={**pay,'request_key':str(uuid.uuid4())}
    legacy_ids.append(dupdb.execute("INSERT INTO munshi_submissions(kind,submitted_by,submitted_name,request_key,request_hash,payload,amount) VALUES('wasooli',?,?,?,?,?,?)",(owner,'discount-munshi',repeated['request_key'],'legacy-pending',json.dumps(repeated),65000)).lastrowid)
- copies=[row for row in admin.call('approvals')['rows'] if row['id'] in legacy_ids and row['kind']=='wasooli']
+ copies=[row for row in admin.call('munshi_pending',params={'kind':'wasooli'})['rows'] if row['id'] in legacy_ids and row['kind']=='wasooli']
  assert len(copies)==2 and all(row['duplicate_of']==pending['id'] and row['duplicate_status']=='pending' for row in copies)
  admin.call('approve_munshi_submission',{'id':copies[0]['id'],'version':copies[0]['version']},status=409)
  assert admin.call('discard_duplicate_wasooli',{'entries':[{'id':row['id'],'version':row['version']} for row in copies]})['discarded']==2
@@ -43,13 +44,13 @@ def check(base,database,password):
  assert ops.call('daily_expense')['totals']['received']==0
  assert ops.call('wasooli_customer',params={'account_id':customer})['summary']['outstanding']==123000
  assert admin.call('ledger',params={'account_id':cash})['closing']==before
- assert any(row['id']==pending['id'] and row['kind']=='wasooli' for row in admin.call('approvals')['rows'])
+ assert not any(row['kind']=='wasooli' for row in admin.call('approvals')['rows'])
  ops.call('approve_munshi_submission',{'id':pending['id']},status=403)
  ops.call('approvals',status=403)
  review=admin.call('munshi_submission',params={'id':pending['id']})
  assert review['payload']['delivery_received']=='600'
  approval={'id':pending['id'],'balance_version':details['balance_version'],'delivery_received':'550'}
- admin.call('approve_munshi_submission',{**approval,'loading_discount':'999'},status=422)
+ admin.call('update_munshi_submission',{**approval,'version':review['version'],'loading_discount':'999'},status=422)
  assert ops.call('daily_expense')['totals']['received']==0
  assert admin.call('ledger',params={'account_id':cash})['closing']==before
  update=admin.call('update_munshi_submission',{**approval,'version':review['version']})
@@ -59,15 +60,15 @@ def check(base,database,password):
  admin.call('update_munshi_submission',{**approval,'version':review['version']},status=409)
  updated=admin.call('munshi_submission',params={'id':pending['id']})
  approval={'id':pending['id'],'version':updated['version']}
- result=admin.call('approve_munshi_submission',approval,status=201);assert result['amount']==60000 and result['discount']==13000 and result['credit']==0
- assert admin.call('approve_munshi_submission',approval,status=201)['replayed']
+ admin.call('approve_munshi_submission',approval,status=409);result=historic_open_collection(database,pending);assert result['amount']==60000 and result['discount']==13000 and result['credit']==0
+ assert ops.call('wasooli_collect',pay,status=201)['replayed']
  assert admin.call('ledger',params={'account_id':cash})['closing']==before+60000
  # A duplicate created by older clients references the approved collection.
  with sqlite3.connect(database) as dupdb:
   stored=json.loads(dupdb.execute('SELECT payload FROM munshi_submissions WHERE id=?',(pending['id'],)).fetchone()[0])
   stored['request_key']=str(uuid.uuid4())
   duplicate_id=dupdb.execute("INSERT INTO munshi_submissions(kind,submitted_by,submitted_name,request_key,request_hash,payload,amount) VALUES('wasooli',?,?,?,?,?,?)",(owner,'discount-munshi',stored['request_key'],'legacy-duplicate',json.dumps(stored),60000)).lastrowid
- duplicate=next(row for row in admin.call('approvals')['rows'] if row['id']==duplicate_id and row['kind']=='wasooli')
+ duplicate=next(row for row in admin.call('munshi_pending',params={'kind':'wasooli'})['rows'] if row['id']==duplicate_id and row['kind']=='wasooli')
  assert duplicate['duplicate_of']==pending['id']
  ops.call('discard_duplicate_wasooli',{'entries':[{'id':duplicate_id,'version':duplicate['version']}]},status=403)
  admin.call('approve_munshi_submission',{'id':duplicate_id,'version':duplicate['version']},status=409)
@@ -96,11 +97,13 @@ def check(base,database,password):
  credit_pay={**pay,'request_key':str(uuid.uuid4()),'balance_version':current['balance_version'],'period_token':current['operators'][0]['period_token'],'delivery_received':'400','delivery_discount':'0','loading_received':'0','loading_discount':'0','suzuki_received':'0','suzuki_discount':'0'}
  credit_submission=ops.call('wasooli_collect',credit_pay,status=201)
  credit_approval={'id':credit_submission['id'],'balance_version':current['balance_version'],'delivery_received':'600'}
- admin.call('approve_munshi_submission',credit_approval,status=422)
+ credit_approval['version']=admin.call('munshi_submission',params={'id':credit_submission['id']})['version']
+ admin.call('update_munshi_submission',credit_approval,status=422)
  assert admin.call('ledger',params={'account_id':cash})['closing']==before+57000
- assert admin.call('approve_munshi_submission',{**credit_approval,'confirm_credit':True},status=201)['credit']==15000
- assert ops.call('wasooli_customer',params={'account_id':customer})['summary']['advance_credit']==15000
- assert admin.call('ledger',params={'account_id':cash})['closing']==before+117000
+ admin.call('update_munshi_submission',{**credit_approval,'confirm_credit':True})
+ assert admin.call('munshi_settlement_preview')['received']==117000
+ assert ops.call('wasooli_customer',params={'account_id':customer})['summary']['advance_credit']==0
+ assert admin.call('ledger',params={'account_id':cash})['closing']==before+57000
  # Pending expense correction and cash receipt are settled together without a second cash-book receipt.
  ledger=ops.call('daily_expense')
  expense={**expense,'request_key':str(uuid.uuid4()),'period_token':ledger['period_token'],'amount':'20'}
@@ -111,10 +114,12 @@ def check(base,database,password):
  review=admin.call('munshi_submission',params={'id':pending_expense['id']})
  admin.call('update_munshi_submission',{'id':pending_expense['id'],'version':review['version'],'amount':'25'})
  admin.call('receive_munshi_cash',request,status=409)
- assert admin.call('ledger',params={'account_id':cash})['closing']==before+117000
+ assert admin.call('ledger',params={'account_id':cash})['closing']==before+57000
  preview=admin.call('munshi_settlement_preview')
  request={'request_key':str(uuid.uuid4()),'version':preview['version']}
  settled=admin.call('receive_munshi_cash',request,status=201)
+ assert ops.call('wasooli_customer',params={'account_id':customer})['summary']['advance_credit']==15000
+ admin.call('update_munshi_submission',{**credit_approval,'confirm_credit':True},status=409)
  assert settled['received']==114500 and admin.call('receive_munshi_cash',request,status=201)['replayed']
  assert ops.call('daily_expense')['totals']['balance']==0
  assert admin.call('ledger',params={'account_id':cash})['closing']==before+114500

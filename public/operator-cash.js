@@ -1,4 +1,5 @@
 'use strict';
+let showWasooliDuplicates=false;
 let dailyOperator=0,dailyPeriod=0,dailyTab='ledger',dailyKind='',dailyHistoryPage=0,dailyData=null;
 const dailyBalanceLabel=amount=>amount<0?'Company owes munshi':'Receivable from munshi';
 let dailyLabourDate='';
@@ -37,16 +38,29 @@ function labourPayableResetForm(){
  modal('Start labour payable from today',`Previous payable through yesterday: ${cash(d.before_today)}. Today’s calculated payable: ${cash(d.today_total)}. This excludes only the previous carry-forward. Historical entries and payment records are preserved. No payment or voucher will be created.`,`<form id="labour-payable-reset-form"><label class="check-row"><input type="checkbox" name="confirm" value="yes" required><span>I understand this is a non-cash balance reset.</span></label><div id="daily-form-error" class="error" hidden></div><div class="form-actions">${btn('Cancel','close-modal')}<button class="btn primary" type="submit">Start from today</button></div></form>`);
  $('#labour-payable-reset-form').dailyContext={request_key:crypto.randomUUID(),version:d.version};
 }
+function pendingWasooliHTML(d){
+ const entries=d.settlementPreview?.rows[0]?.wasooli;
+ if(!entries?.length)return '';
+ const duplicates=entries.filter(row=>row.duplicate_of);
+ const payments=entries.filter(row=>!row.duplicate_of);
+ const total=payments.reduce((sum,row)=>sum+Number(row.amount),0);
+ return `<section class="panel approval-panel" id="pending-wasooli">
+  <div class="approval-group-header"><div><h2>Wasooli · ${num(payments.length)}</h2><small>Pending · Receive cash posts these entries and locks them for editing.</small></div><strong>${cash(total)}</strong></div>
+  ${duplicates.length?`<div class="note-box warning">Duplicate collections need review before settlement. <button class="btn" data-action="daily-toggle-copies">${showWasooliDuplicates?'Hide duplicates':'View duplicates'}</button> <button class="btn" data-action="daily-remove-copies">Discard duplicates (${num(duplicates.length)})</button></div>`:''}
+  <div class="table-scroll"><table class="wasooli-pending-table"><thead><tr><th>Customer</th><th>Received date</th><th>Account</th><th>Amount</th><th>Actions</th></tr></thead><tbody>
+  ${entries.filter(row=>!row.duplicate_of||showWasooliDuplicates).map(row=>`<tr><td><strong>${esc(row.title)}</strong><small> #${num(row.id)}</small>${row.duplicate_of?' · Duplicate of #'+num(row.duplicate_of):''}</td><td>${fmtdate(row.dated)}</td><td>${esc(d.cash_accounts.find(a=>a.id===row.account)?.name||row.account)}</td><td>${cash(row.amount)}</td><td><div class="buttons"><button class="btn" data-action="review-munshi-submission" data-id="${row.id}">Edit</button> <button class="btn" data-action="discard-munshi-submission" data-id="${row.id}">Discard</button></div></td></tr>`).join('')}
+  </tbody></table></div></section>`;
+}
 async function dailyExpensePage(){
  if(dailyTab==='admin'&&isSuper())return adminExpensePage();
  const d=await api('daily_expense',null,params({operator_id:dailyOperator,period_id:dailyPeriod,kind:dailyKind,history_page:dailyHistoryPage}));dailyData=d;listData=d;state.page=d.page;
  if(d.operator)dailyOperator=Number(d.operator.id);
- const preview=isSuper()&&d.operator&&!d.period?.closed_at?await api('munshi_settlement_preview',null,{operator_id:d.operator.id}):null;
- d.legacySettlement=preview?.rows[0]?.pending_count?preview:null;
- const name=d.operator?.full_name||d.operator?.username||'',closed=!!d.period?.closed_at,amount=Number(d.totals.balance),canClear=isSuper()&&!closed&&(d.legacySettlement||(d.period&&Number(d.totals.count)>0));
- const actions=btn('Refresh','daily-refresh',false,'refresh')+(canClear?btn(amount>0?'Receive cash':'Clear balance','daily-clear',true,'check'):'');
- const heading=head('Munshi expense','Delivery collections and expenses stay here until the balance is cleared.',actions);
- const selector='';
+ const preview=isSuper()&&d.operator&&!d.period?.closed_at&&dailyTab==='ledger'?await api('munshi_settlement_preview',null,{operator_id:d.operator.id}):null;
+ d.settlementPreview=preview?.rows[0]?.pending_count?preview:null;
+ const name=d.operator?.full_name||d.operator?.username||'',closed=!!d.period?.closed_at,amount=Number(d.settlementPreview?.rows[0].balance??d.totals.balance),canClear=isSuper()&&!closed&&(d.settlementPreview||(d.period&&Number(d.totals.count)>0));
+ const actions=btn('Refresh','daily-refresh',false,'refresh')+(canClear&&dailyTab==='ledger'?btn(amount>0||d.settlementPreview?.rows[0].wasooli.length?'Receive cash':'Clear balance','daily-clear',true,'check'):'');
+ const heading=head('Munshi expense','Review collections and expenses before receiving cash.',actions);
+ const selector=isSuper()&&d.operators.length>1?dailyExpenseSelector(d.operators):'';
  if(!d.operator)return heading+selector+`<section class="panel daily-empty">${empty('No munshis yet. Add a munshi in Users & permissions.')}</section>`;
  const periodText=closed?`<div class="daily-cleared-banner">${icon('check')}<div><strong>Cleared period</strong><span>${fmttime(d.period.closed_at)} · ${esc(d.period.cleared_by_name||'Super admin')}</span>${d.period.settlement_note?`<small>${esc(d.period.settlement_note)}</small>`:''}</div><button class="btn" data-action="daily-current">Current ledger</button></div>`:`<p class="note">This balance carries forward until super admin clears it.</p>`;
  const summary=`${selector}<section class="daily-ledger-hero"><div class="daily-ledger-person"><span class="daily-avatar">${esc(name.slice(0,2).toUpperCase())}</span><div><span>Munshi cash ledger</span><h2>${esc(name)}</h2></div><span class="tag">${closed?'Cleared period':'Current period'}</span></div><div class="daily-ledger-balance"><span>${closed?'Balance at clearance':dailyBalanceLabel(amount)}</span><strong class="${amount<0?'daily-negative':''}">${cash(Math.abs(amount))}</strong><small>${d.period?'Period opened: '+fmttime(d.period.opened_at):'A new period starts with the next entry.'}</small></div><div class="daily-ledger-totals"><div><span>Cash received</span><strong class="daily-incoming">${cash(d.totals.cash_received)}</strong></div><div><span>Cash expenses</span><strong class="daily-outgoing">${cash(d.totals.cash_expenses)}</strong></div><div><span>Account received</span><strong class="daily-incoming">${cash(d.totals.digital_received)}</strong></div><div><span>Account expenses</span><strong class="daily-outgoing">${cash(d.totals.digital_expenses)}</strong></div><div><span>Entries</span><strong>${num(d.totals.count)}</strong></div></div></section>${periodText}`;
@@ -55,7 +69,7 @@ async function dailyExpensePage(){
  const controls=searchBar('Search entries…',`<select class="filter" id="daily-kind" aria-label="Entry type">${[['','All entries'],['collection','You got · Cash received'],['expense','You gave · Expenses']].map(([key,label])=>`<option value="${key}" ${key===dailyKind?'selected':''}>${label}</option>`).join('')}</select>`,true);
  const rows=dailyLedgerRows(d.rows);
  const footer=!closed&&(isOperations()||isSuper())?`<div class="daily-ledger-actions">${isOperations()?`<button class="btn daily-gave" data-action="daily-expense-new">${icon('minus')}You gave<span>Add expense</span></button><button class="btn daily-got" data-action="daily-cash-new">${icon('plus')}You got<span>Other cash received</span></button>`:`<button class="btn daily-got" data-action="daily-clear" ${!canClear?'disabled':''}>${icon('download')}Receive cash<span>Receive from Munshi</span></button>`}</div>`:'';
- return heading+summary+tabs+`<section class="panel daily-ledger-panel">${controls}<p class="daily-filter-note">Balance covers the entire period. Date filters only change the entries shown.</p><div class="table-scroll"><table class="daily-ledger-table"><thead><tr><th>Entries</th><th>You gave</th><th>You got</th></tr></thead><tbody>${rows}</tbody></table></div>${!d.rows.length?empty('No entries in this selection. Delivery collections appear automatically.'):''}${pagination(d)}</section>${footer}`;
+ return heading+summary+tabs+pendingWasooliHTML(d)+`<section class="panel daily-ledger-panel">${controls}<p class="daily-filter-note">Balance covers the entire period. Date filters only change the entries shown.</p><div class="table-scroll"><table class="daily-ledger-table"><thead><tr><th>Entries</th><th>You gave</th><th>You got</th></tr></thead><tbody>${rows}</tbody></table></div>${!d.rows.length?empty('No entries in this selection. Delivery collections appear automatically.'):''}${pagination(d)}</section>${footer}`;
 }
 let adminExpensesData=null,adminExpenseCategory="";
 function dailyExpenseSelector(operators){return `<label class="daily-operator-select"><span>Munshi</span><select id="daily-operator" class="filter" aria-label="Munshi">${operators.map(row=>`<option value="${row.id}" ${dailyTab!=='admin'&&Number(row.id)===dailyOperator?'selected':''}>${esc(row.full_name||row.username)}${Number(row.active)?'':' · Inactive'} · ${cash(row.balance)}</option>`).join('')}</select></label>`;}
@@ -114,10 +128,10 @@ function dailyCashForm(){
  $('#daily-cash-form').dailyContext={request_key:crypto.randomUUID(),period_token:d.period_token,operator_id:d.operator.id};
 }
 function dailyClearForm(){
- const d=dailyData;if(!isSuper()||(!d.legacySettlement&&(!d.period||d.period.closed_at||!d.totals.count)))return;
- const balance=Number(d.legacySettlement?.rows[0].balance??d.totals.balance),name=d.operator.full_name||d.operator.username;
- modal(balance>0?'Receive cash':'Clear balance',esc(name),`<form id="daily-clear-form"><div class="daily-clear-amount"><span>${balance<0?'Amount settled with munshi':'Amount received from munshi'}</span><strong>${cash(Math.abs(balance))}</strong></div><p class="note">Confirm the cash has been settled and expenses reviewed. This closes the period and keeps every entry in history.</p><div class="form-grid">${field('notes','Clearance notes','','text','maxlength="1000"',true)}</div><div id="daily-form-error" class="error" hidden></div><div class="form-actions">${btn('Cancel','close-modal')}<button class="btn primary" type="submit">Confirm clearance</button></div></form>`);
- $('#daily-clear-form').dailyContext={request_key:crypto.randomUUID(),...(d.legacySettlement?{operator_id:d.operator.id,version:d.legacySettlement.version}:{period_id:d.period.id,version:d.version})};
+ const d=dailyData;if(!isSuper()||dailyTab!=='ledger'||(!d.settlementPreview&&(!d.period||d.period.closed_at||!d.totals.count)))return;
+ const balance=Number(d.settlementPreview?.rows[0].balance??d.totals.balance),name=d.operator.full_name||d.operator.username;
+ modal(balance>0||d.settlementPreview?.rows[0].wasooli.length?'Receive cash':'Clear balance',esc(name),`<form id="daily-clear-form"><div class="daily-clear-amount"><span>${balance<0?'Amount settled with munshi':'Amount received from munshi'}</span><strong>${cash(Math.abs(balance))}</strong></div><p class="note">${d.settlementPreview?.rows[0]?.wasooli.length?'This posts all pending Wasooli for this Munshi and updates customer balances. ':''}Confirm the cash has been settled and expenses reviewed. This closes the period and keeps every entry in history.</p><div class="form-grid">${field('notes','Clearance notes','','text','maxlength="1000"',true)}</div><div id="daily-form-error" class="error" hidden></div><div class="form-actions">${btn('Cancel','close-modal')}<button class="btn primary" type="submit">${d.settlementPreview?.rows[0].wasooli.length?'Confirm receipt':'Confirm clearance'}</button></div></form>`);
+ $('#daily-clear-form').dailyContext={request_key:crypto.randomUUID(),...(d.settlementPreview?{operator_id:d.operator.id,version:d.settlementPreview.version}:{period_id:d.period.id,version:d.version})};
 }
 async function dailyEntryDetails(id){
  const backToHistory=!!$('#modal .daily-period-ledger');
@@ -147,6 +161,17 @@ function dailyDeliveryGrid(rows,collectionDate=''){
 document.addEventListener('click',event=>{
  const target=event.target.closest('[data-action]');if(!target?.dataset.action.startsWith('daily-'))return;event.preventDefault();event.stopImmediatePropagation();
  (async()=>{switch(target.dataset.action){
+  case'daily-toggle-copies':
+   showWasooliDuplicates=!showWasooliDuplicates;
+   $('#pending-wasooli').outerHTML=pendingWasooliHTML(dailyData);
+   break;
+  case'daily-remove-copies':{
+   const copies=dailyData?.settlementPreview?.rows[0]?.wasooli.filter(row=>row.duplicate_of)||[];
+   if(!copies.length||!confirm('Discard '+num(copies.length)+' duplicate submissions? The original collections will be kept.'))break;
+   await api('discard_duplicate_wasooli',{entries:copies.map(({id,version})=>({id,version}))});
+   showWasooliDuplicates=false;
+   await render();toast('Duplicate submissions discarded.');break;
+  }
   case'daily-refresh':await render();break;
   case'daily-labour-today':dailyLabourDate=today();await render();$('.labour-calendar summary')?.focus();break;
   case'daily-labour-history-toggle':{const expanded=target.getAttribute('aria-expanded')==='true';document.querySelectorAll('[data-labour-history-extra]').forEach(row=>row.hidden=expanded);target.setAttribute('aria-expanded',String(!expanded));target.textContent=APG.t(expanded?'Show all cleared history':'Show less');break;}

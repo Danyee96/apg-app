@@ -171,7 +171,7 @@ function wasooli_save(array $p,array $actor,bool $insideTransaction=false): arra
  $key=text($p,'request_key',100,true);if(!preg_match('/^[a-zA-Z0-9-]{16,100}$/D',$key))throw new InvalidArgumentException('Invalid collection request key.');$hash=shipment_version($p);
  $save=function()use($p,$actor,$key,$hash){
   $existing=one('SELECT * FROM wasooli_collections WHERE request_key=?',[$key]);if($existing){if((int)$existing['actor_id']!==(int)$actor['id']||!hash_equals($existing['request_hash'],$hash))throw new RuntimeException('This collection request was already used for different values.',409);return ['id'=>$existing['id'],'amount'=>$existing['amount'],'replayed'=>true];}
-  $customer=wasooli_customer(text($p,'account_id',40,true));if($actor['role']==='super_admin'&&wasooli_pending_customer($customer['id']))throw new RuntimeException('This customer has a collection awaiting approval. Resolve it before receiving another payment.',409);if($customer['status']!=='A')throw new InvalidArgumentException('Choose an active customer.');$owner=$actor['role']==='super_admin'?$actor:operator_cash_owner($actor,['operator_id'=>(int)($p['operator_id']??0)]);if(!$owner||empty($owner['active'])||!in_array($owner['role'],['operations','super_admin'],true))throw new InvalidArgumentException('Choose an active munshi.');
+  $customer=wasooli_customer(text($p,'account_id',40,true));if($actor['role']==='super_admin'&&wasooli_pending_customer($customer['id']))throw new RuntimeException('This customer has a collection awaiting cash receipt. Resolve it before receiving another payment.',409);if($customer['status']!=='A')throw new InvalidArgumentException('Choose an active customer.');$owner=$actor['role']==='super_admin'?$actor:operator_cash_owner($actor,['operator_id'=>(int)($p['operator_id']??0)]);if(!$owner||empty($owner['active'])||!in_array($owner['role'],['operations','super_admin'],true))throw new InvalidArgumentException('Choose an active munshi.');
   if($actor['role']!=='super_admin'&&!hash_equals(operator_cash_token((int)$owner['id']),text($p,'period_token',100,true)))throw new RuntimeException('The munshi ledger was cleared. Refresh before collecting.',409);
   $separate=array_key_exists('delivery_received',$p)||array_key_exists('loading_received',$p)||array_key_exists('suzuki_received',$p);$amount=$separate?money($p,'delivery_received')+money($p,'loading_received')+money($p,'suzuki_received')+money($p,'legacy_received'):money($p,'amount');if(!$amount)throw new InvalidArgumentException('Enter an amount greater than zero.');$dated=day($p);if($dated>date('Y-m-d'))throw new InvalidArgumentException('Collection date cannot be in the future.');$cash=text($p,'cash_account_id',40,true);if(!one("SELECT id FROM accounts WHERE id=? AND status='A' AND (id LIKE '1-101-%' OR id LIKE '1-106-%')",[$cash]))throw new InvalidArgumentException('Choose an active cash or bank account.');
   $debts=wasooli_debts([$customer['id']]);if(!hash_equals(shipment_version($debts),text($p,'balance_version',128,true)))throw new RuntimeException('Customer balances changed. Refresh before collecting.',409);
@@ -350,8 +350,8 @@ function munshi_submit(string $kind,array $p,array $user,bool $insideTransaction
   }
   if($kind==='wasooli'){
    if($duplicate=wasooli_duplicate_submission($p,(int)$user['id'],'pending'))return ['id'=>$duplicate['id'],'pending'=>true,'amount'=>$duplicate['amount'],'replayed'=>true];
-   if(wasooli_duplicate_submission($p,(int)$user['id'],'approved'))throw new RuntimeException('This Wasooli collection was already approved. Refresh the customer balance.',409);
-   if(wasooli_pending_customer(text($p,'account_id',40,true)))throw new RuntimeException('This customer has a collection awaiting approval. Resolve it before receiving another payment.',409);
+   if(wasooli_duplicate_submission($p,(int)$user['id'],'approved'))throw new RuntimeException('This Wasooli collection was already settled. Refresh the customer balance.',409);
+   if(wasooli_pending_customer(text($p,'account_id',40,true)))throw new RuntimeException('This customer has a collection awaiting cash receipt. Resolve it before receiving another payment.',409);
   }
   // Exercise the normal posting validations and roll back all provisional writes.
   run('SAVEPOINT validate_submission');
@@ -389,7 +389,7 @@ function munshi_approval_rows(array $user,string $kind=''): array {
 function munshi_approval_routes(string $action,string $method,array $p,array $user): void {
  if($action==='munshi_pending'&&$method==='GET')response(['rows'=>munshi_approval_rows($user,(string)($_GET['kind']??''))]);
  if($action==='approvals'&&$method==='GET'){
-  $rows=array_values(array_filter(munshi_approval_rows($user),fn($row)=>!in_array($row['kind'],['expense','cash'],true)));
+  $rows=array_values(array_filter(munshi_approval_rows($user),fn($row)=>!in_array($row['kind'],['expense','cash','wasooli'],true)));
   foreach(['incoming'=>'incoming_submissions','delivery'=>'delivery_submissions','delivery_cash'=>'cash_collection_submissions'] as $kind=>$table){
    foreach(query("SELECT * FROM $table WHERE status='pending'") as $row){
     $payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
@@ -511,9 +511,10 @@ function munshi_update(array $p,array $user): array {
  });
 }
 function munshi_approve(array $p,array $user,bool $insideTransaction=false): array {
- $save=function()use($p,$user){
+ $save=function()use($p,$user,$insideTransaction){
    $id=(int)($p['id']??0);$row=one('SELECT * FROM munshi_submissions WHERE id=?',[$id]);
    if(!$row)throw new RuntimeException('Submission not found.',404);
+   if($row['kind']==='wasooli'&&!$insideTransaction)throw new RuntimeException('Receive cash in Munshi expense to post Wasooli.',409);
    if($row['status']==='approved'){
     if((int)$row['approved_by']===(int)$user['id']&&hash_equals($row['approved_payload'],json_encode($p,JSON_THROW_ON_ERROR)))return [...json_decode($row['result_json'],true),'replayed'=>true];
     throw new RuntimeException('Submission has already been approved.',409);
@@ -523,7 +524,7 @@ function munshi_approve(array $p,array $user,bool $insideTransaction=false): arr
    $original=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
    if(isset($p['version'])&&!hash_equals(munshi_submission_version($row),(string)$p['version']))throw new RuntimeException('This submission changed. Review the updated entry.',409);
    $values=munshi_approval_values($row,$original,$p,$owner);
-   if($row['kind']==='wasooli'&&($duplicate=wasooli_duplicate_submission($values,(int)$owner['id'],'approved')))throw new RuntimeException('This collection was already approved as Wasooli #'.$duplicate['id'].'. Discard the duplicate.',409);
+   if($row['kind']==='wasooli'&&($duplicate=wasooli_duplicate_submission($values,(int)$owner['id'],'approved')))throw new RuntimeException('This collection was already settled as Wasooli #'.$duplicate['id'].'. Discard the duplicate.',409);
    if($row['kind']==='wasooli'&&($duplicate=wasooli_duplicate_submission($values,(int)$owner['id'],'pending',$id)))throw new RuntimeException('This collection duplicates pending Wasooli #'.$duplicate['id'].'. Review the original entry.',409);
    $result=munshi_post_submission($row['kind'],$values,$owner);
    if($row['kind']==='expense'&&!empty($original['linked_delivery_id']))run('INSERT INTO delivery_expenses(delivery_id,operator_entry_id) VALUES(?,?)',[$original['linked_delivery_id'],$result['id']]);
@@ -538,15 +539,24 @@ function munshi_settlement_preview(int $operator=0): array {
   $id=(int)$owner['id'];if($operator&&$operator!==$id)continue;
   $period=operator_cash_open($id);$totals=operator_cash_totals($period);
   $pending=query("SELECT id,kind,payload,amount,status FROM munshi_submissions WHERE submitted_by=? AND status='pending' ORDER BY id",[$id]);
-  $expenseRows=array_values(array_filter($pending,fn($r)=>in_array($r['kind'],['expense','cash'],true)));
-  if(!$totals['count']&&!$expenseRows)continue;
+  $settlementRows=array_values(array_filter($pending,fn($r)=>in_array($r['kind'],['expense','cash','wasooli'],true)));
+  if(!$totals['count']&&!$settlementRows)continue;
   $balance=(int)$totals['balance'];
-  foreach($expenseRows as $row){
+  $collections=[];
+  foreach($settlementRows as $row){
    $payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
-   if(str_starts_with($payload['cash_account_id']??'','1-101-'))$balance+=($row['kind']==='cash'?1:-1)*(int)$row['amount'];
+   if($row['kind']==='wasooli'){
+    $customer=one('SELECT name FROM accounts WHERE id=?',[$payload['account_id']]);
+    $duplicate=wasooli_duplicate_submission($payload,$id,'approved')??wasooli_duplicate_submission($payload,$id,'pending',(int)$row['id']);
+    $collections[]=['id'=>$row['id'],'title'=>$customer['name']??$payload['account_id'],'dated'=>$payload['dated'],
+     'amount'=>(int)$row['amount'],'account'=>$payload['cash_account_id'],'version'=>munshi_submission_version($row),'duplicate_of'=>$duplicate['id']??null];
+    if($duplicate)continue;
+   }
+   if(str_starts_with($payload['cash_account_id']??'','1-101-'))$balance+=($row['kind']==='expense'?-1:1)*(int)$row['amount'];
+
   }
-  $blockers=count($pending)-count($expenseRows)+(int)one("SELECT COUNT(*) n FROM cash_collection_submissions WHERE submitted_by=? AND status='pending'",[$id])['n'];
-  $rows[]=['operator_id'=>$id,'name'=>$owner['full_name']?:$owner['username'],'balance'=>$balance,'pending_count'=>count($expenseRows),'pending_ids'=>array_column($expenseRows,'id'),'blocked'=>$blockers,'version'=>shipment_version([$period,$totals,$pending,$blockers])];
+  $blockers=count($pending)-count($settlementRows)+(int)one("SELECT COUNT(*) n FROM cash_collection_submissions WHERE submitted_by=? AND status='pending'",[$id])['n'];
+  $rows[]=['operator_id'=>$id,'name'=>$owner['full_name']?:$owner['username'],'balance'=>$balance,'wasooli'=>$collections,'pending_count'=>count($settlementRows),'pending_ids'=>array_column($settlementRows,'id'),'blocked'=>$blockers,'version'=>shipment_version([$period,$totals,$pending,$blockers])];
  }
  return ['rows'=>$rows,'version'=>shipment_version($rows),'received'=>array_sum(array_map(fn($r)=>max(0,$r['balance']),$rows)),'payable'=>array_sum(array_map(fn($r)=>max(0,-$r['balance']),$rows))];
 }
@@ -561,9 +571,18 @@ function munshi_receive_group(array $p,array $user): array {
   $preview=munshi_settlement_preview((int)($p['operator_id']??0));
   if(!hash_equals($preview['version'],(string)($p['version']??'')))throw new RuntimeException('Munshi balances changed. Review the updated amount before receiving cash.',409);
   if(!$preview['rows'])throw new InvalidArgumentException('There are no Munshi balances to settle.');
-  foreach($preview['rows'] as $row)if($row['blocked'])throw new RuntimeException('Resolve pending Wasooli and booking or delivery cash entries for '.$row['name'].' before receiving cash.',409);
+  foreach($preview['rows'] as $row)if($row['blocked'])throw new RuntimeException('Resolve pending booking or delivery cash entries for '.$row['name'].' before receiving cash.',409);
   foreach($preview['rows'] as $row){
-   foreach($row['pending_ids'] as $id)munshi_approve(['id'=>$id],$user,true);
+   foreach($row['wasooli'] as $entry)if($entry['duplicate_of'])throw new RuntimeException('Resolve duplicate Wasooli entries in Munshi expense before receiving cash.',409);
+   foreach($row['pending_ids'] as $id){
+    try{munshi_approve(['id'=>$id],$user,true);}
+    catch(RuntimeException|InvalidArgumentException $error){
+     if($error instanceof PDOException)throw $error;
+     foreach($row['wasooli'] as $entry)if($entry['id']===$id)throw new RuntimeException($entry['title'].' · Wasooli #'.$id.': '.$error->getMessage(),$error->getCode()?:409,$error);
+     throw $error;
+    }
+   }
+
    $period=operator_cash_open($row['operator_id']);$totals=operator_cash_totals($period);
    if((int)$totals['balance']!==$row['balance'])throw new RuntimeException('The settlement amount changed. Review the balance again.',409);
    if($period&&$totals['count'])operator_cash_clear(['request_key'=>'group-'.hash('sha256',$key.'-'.$row['operator_id']),'period_id'=>$period['id'],'version'=>operator_cash_version($period),'notes'=>text($p,'notes',1000)],$user,true);

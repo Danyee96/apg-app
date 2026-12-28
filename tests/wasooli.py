@@ -2,6 +2,7 @@
 import json,urllib.request,urllib.parse,urllib.error,http.cookiejar,sqlite3,uuid,datetime
 from zoneinfo import ZoneInfo
 from integration import main
+from wasooli_fixtures import historic_open_collection, receive
 
 def check(base,database,password):
  class Client:
@@ -30,7 +31,7 @@ def check(base,database,password):
   rows=ops.call('wasooli_customers',params={'search':q,'area':'Test Market'})['rows'];assert len(rows)==1 and rows[0]['id']==customer and rows[0]['outstanding']==80000
  details=ops.call('wasooli_customer',params={'account_id':customer});assert details['summary']['outstanding']==80000 and len(details['debts'])==2
  pay={'request_key':str(uuid.uuid4()),'account_id':customer,'operator_id':munshi,'period_token':details['operators'][0]['period_token'],'balance_version':details['balance_version'],'amount':'650','dated':today,'cash_account_id':cash,'notes':'Market visit'}
- submission=ops.call('wasooli_collect',pay,status=201);got=admin.call('approve_munshi_submission',{'id':submission['id'],'balance_version':pay['balance_version']},status=201);assert got['amount']==65000 and got['credit']==0;assert ops.call('wasooli_collect',pay,status=201)['replayed']
+ submission=ops.call('wasooli_collect',pay,status=201);got=historic_open_collection(database,submission);assert got['amount']==65000 and got['credit']==0;assert ops.call('wasooli_collect',pay,status=201)['replayed']
  d=ops.call('wasooli_customer',params={'account_id':customer});assert d['summary']['outstanding']==15000 and sum(x['amount'] for x in d['history'])==65000
  assert admin.call('unified_delivery',params={'id':old})['lines'][0]['bilty_balance']==0 and admin.call('unified_delivery',params={'id':new})['lines'][0]['bilty_balance']==15000
  ledger=ops.call('daily_expense');assert ledger['totals']['received']==65000 and ledger['total']==1 and ledger['rows'][0]['amount']==65000
@@ -60,7 +61,7 @@ def check(base,database,password):
  customer=admin.call('save_customer',{'name':'Wasooli correction customer','group_code':'116','area':'Test Market','mobile':'03001234567'})['id']
  correction_old=delivery('WAS-CORRECT-OLD',500);correction_new=delivery('WAS-CORRECT-NEW',300)
  details=ops.call('wasooli_customer',params={'account_id':customer});payment={'request_key':str(uuid.uuid4()),'account_id':customer,'operator_id':munshi,'period_token':details['operators'][0]['period_token'],'balance_version':details['balance_version'],'amount':'650','dated':today,'cash_account_id':cash}
- submission=ops.call('wasooli_collect',payment,status=201);collected=admin.call('approve_munshi_submission',{'id':submission['id'],'balance_version':payment['balance_version']},status=201);doc=admin.call('unified_delivery',params={'id':correction_old});line=doc['lines'][0]
+ submission=ops.call('wasooli_collect',payment,status=201);collected=historic_open_collection(database,submission);doc=admin.call('unified_delivery',params={'id':correction_old});line=doc['lines'][0]
  change={'id':correction_old,'version':doc['version'],'request_key':str(uuid.uuid4()),'dated':doc['header']['dated'],'received_date':today,'receiver':doc['header']['receiver'],'mobile':doc['header']['mobile'],'cnic':doc['header']['cnic'],'remarks':doc['header']['remarks'],'cash_account_id':cash,'items':[{'id':line['delivery_item_id'],'discount':'0','loading':'0','suzuki':'0','bilty_received':'0','bilty_correction':True,'bilty_correction_previous':'500','bilty_correction_amount':'300'}]}
  admin.call('save_unified_delivery',change,status=201)
  details=ops.call('wasooli_customer',params={'account_id':customer});assert details['summary']['outstanding']==35000
@@ -83,12 +84,31 @@ def check(base,database,password):
   return {'account_id':account,'dated':day,'amount':'100','cash_account_id':cash,'request_key':str(uuid.uuid4()),'balance_version':current['balance_version']}
  pending=ops.call('wasooli_collect',{**payment_for(customer,yesterday),'operator_id':munshi,'period_token':details['operators'][0]['period_token']},status=201)
  admin.call('wasooli_collect',payment_for(other,today),status=201)
- admin.call('approve_munshi_submission',{'id':pending['id']},status=201)
+ receive(admin,munshi,pending)
  invoice=admin.call('unified_delivery',params={'id':shared})
  assert sorted(r['dated'] for r in invoice['receipts'])==[yesterday,today]
  assert all(line['bilty_balance']==40000 for line in invoice['lines'])
  error=admin.call('wasooli_collect',payment_for(other,yesterday),status=422)
  assert 'Bilty WAS-B' in error['error'] and today in error['error']
  assert admin.call('wasooli_customer',params={'account_id':other})['summary']['outstanding']==40000
+ # If the second payment is stale, neither customer or voucher can post.
+ token=ops.call('daily_expense')['period_token']
+ def stage(account):
+  return ops.call('wasooli_collect',{**payment_for(account,today),'operator_id':munshi,'period_token':token},status=201)
+ first=stage(customer);second=stage(other)
+ before_cash=admin.call('ledger',params={'account_id':cash})['closing']
+ with sqlite3.connect(database) as db:
+  db.execute("UPDATE munshi_submissions SET payload=json_set(payload,'$.balance_version','stale') WHERE id=?",(second['id'],))
+ error=receive(admin,munshi,first,status=409)
+ assert str(second['id']) in error['error'] and 'Customer balances changed' in error['error']
+ assert admin.call('ledger',params={'account_id':cash})['closing']==before_cash
+ assert all(line['bilty_balance']==40000 for line in admin.call('unified_delivery',params={'id':shared})['lines'])
+ pending_rows=admin.call('munshi_pending',params={'kind':'wasooli'})['rows']
+ assert {r['id'] for r in pending_rows}=={first['id'],second['id']}
+ current=admin.call('munshi_submission',params={'id':second['id']})
+ admin.call('update_munshi_submission',{'id':second['id'],'version':current['version'],'balance_version':payment_for(other,today)['balance_version']})
+ assert receive(admin,munshi,first)['received']==20000
+ assert admin.call('ledger',params={'account_id':cash})['closing']==before_cash+20000
+ assert all(line['bilty_balance']==30000 for line in admin.call('unified_delivery',params={'id':shared})['lines'])
  print('PASS: wasooli route filters, oldest-first payments, one custody entry, history, credit, permissions and idempotent rollback')
 if __name__=='__main__':main(check)

@@ -2,6 +2,7 @@
 import json,urllib.request,urllib.parse,urllib.error,http.cookiejar,uuid,datetime,sqlite3
 from zoneinfo import ZoneInfo
 from integration import main
+from wasooli_fixtures import historic_open_collection
 
 def check(base,database,password):
  op=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()));token=''
@@ -25,7 +26,17 @@ def check(base,database,password):
  lines=[{'account_id':c,'bilty':'SHARED-1','qty':1,'bilty_amount':'500','godown':'0'},{'account_id':c,'bilty':'SHARED-2','qty':1,'bilty_amount':'300','godown':'0'}]
  batch=call('save_shipment',{'kind':'incoming','dated':today,'station_id':station,'truck':'SHARED','items':lines},status=201);record=call('shipment',id=batch['id']);ids=[x['id'] for x in record['items']]
  call('save_unified_delivery',{'request_key':str(uuid.uuid4()),'dated':today,'received_date':today,'receiver':'Shared','items':[{'id':i,'discount':'0','loading':'0','suzuki':'0','bilty_received':'0','service_received':'0'} for i in ids]},status=201)
- details=call('wasooli_customer',account_id=c);owner=next(x for x in details['operators'] if x['id']==operator);collection=call('wasooli_collect',{'request_key':str(uuid.uuid4()),'account_id':c,'operator_id':operator,'period_token':owner['period_token'],'balance_version':details['balance_version'],'amount':'650','dated':today,'cash_account_id':cash,'notes':'Shared payment'},status=201)
+ details=call('wasooli_customer',account_id=c);owner=next(x for x in details['operators'] if x['id']==operator)
+ admin_op,admin_token=op,token
+ op=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+ token=call('session')['csrf']
+ call('login',{'username':'correction-munshi','password':'Correction-operator-2026'})
+ submission=call('wasooli_collect',{'request_key':str(uuid.uuid4()),'account_id':c,'operator_id':operator,'period_token':owner['period_token'],'balance_version':details['balance_version'],'amount':'650','dated':today,'cash_account_id':cash,'notes':'Shared payment'},status=201)
+ assert submission['pending']
+ op,token=admin_op,admin_token
+ collection=historic_open_collection(database,submission)
+ assert collection['operator_entry_id']
+
  record=call('shipment',id=batch['id']);lines[0]['id']=ids[0];lines[1]['id']=ids[1];lines[1]['account_id']=n;call('save_shipment',{'id':batch['id'],'version':record['version'],'kind':'incoming','dated':today,'station_id':station,'truck':'SHARED','items':lines},status=201)
  due=call('delivery_customer_dues',{'account_ids':[c,n]});balances={r['account_id']:r['outstanding'] for r in due['customers']};assert balances=={c:0,n:15000},balances
  entry=call('daily_expense_entry',id=collection['operator_entry_id']);assert entry['entry']['title']=='Daily Wasooli · Multiple customers';assert {r['account_id'] for r in entry['allocations']}=={c,n};assert sum(r['amount'] for r in entry['allocations'])==65000

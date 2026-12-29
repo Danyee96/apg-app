@@ -116,7 +116,7 @@ function booking_write(string $action,array $p,array $user,bool $insideTransacti
    if(one('SELECT id FROM booking_goods WHERE station_id=? AND bilty=? AND dated=?',[$station,$bilty,$dated]))fail('This bilty is already booked for this station and date.',409);
    $amounts=array_map(fn($field)=>money($p,$field),['expense','freight','labour','godown','advance']);
    [$expense,$freight,$labour,$godown,$advance]=$amounts;
-   if($advance>$freight)fail('Customer freight advance cannot exceed the bilty amount.');
+   if($advance>$freight+$labour+$godown+$expense)fail('Customer advance cannot exceed the booking total.');
    run('INSERT INTO booking_goods(request_key,request_hash,actor_id,dated,station_id,bilty,sender,sender_phone,receiver,receiver_phone,detail,qty,expense,freight,labour,godown,advance) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[
     $key,$hash,$user['id'],$dated,$station,$bilty,text($p,'sender',120,true),text($p,'sender_phone',40),
     text($p,'receiver',120,true),text($p,'receiver_phone',40),text($p,'detail',500,true),$qty,...$amounts

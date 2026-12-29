@@ -129,8 +129,9 @@ function migrate_labour_payable_resets(): void {
  });
 }
 function labour_payable_earned(?string $from,string $through): int {
- $range=$from===null?'dated<=?':'dated>=? AND dated<=?';$args=$from===null?[$through,$through,$through,$through]:[$from,$through,$from,$through,$from,$through,$from,$through];
- $dates=query("SELECT dated FROM shipments WHERE kind='incoming' AND $range UNION SELECT dated FROM deliveries WHERE $range UNION SELECT dated FROM delivery_cash_receipts WHERE $range UNION SELECT e.dated FROM labour_advances l JOIN operator_cash_entries e ON e.id=l.entry_id WHERE $range",$args);
+ $range=$from===null?'dated<=?':'dated>=? AND dated<=?';$bounds=$from===null?[$through]:[$from,$through];
+ $args=array_merge($bounds,$bounds,$bounds,$bounds,$bounds);
+ $dates=query("SELECT dated FROM shipments WHERE kind='incoming' AND $range UNION SELECT dated FROM deliveries WHERE $range UNION SELECT dated FROM delivery_cash_receipts WHERE $range UNION SELECT e.dated FROM labour_advances l JOIN operator_cash_entries e ON e.id=l.entry_id WHERE $range UNION SELECT dated FROM booking_dispatches WHERE $range",$args);
  $earned=0;foreach($dates as $row)$earned+=daily_labour_expense(['dated'=>$row['dated']])['total'];return $earned;
 }
 function labour_payable_paid(?string $from,string $through): int {
@@ -380,8 +381,10 @@ function daily_labour_expense(array $p): array {
  $deliveries=query("SELECT d.id,d.reference,d.receiver,COUNT(di.id) bilties,COALESCE(SUM(COALESCE(r.loading_received,0)),0) loading,COALESCE(SUM(COALESCE(r.suzuki_received,0)),0) suzuki FROM deliveries d JOIN delivery_items di ON di.delivery_id=d.id LEFT JOIN (SELECT l.delivery_item_id,SUM(l.loading_received) loading_received,SUM(l.suzuki_received) suzuki_received FROM delivery_cash_receipt_lines l JOIN delivery_cash_receipts receipt ON receipt.id=l.receipt_id WHERE receipt.dated=? GROUP BY l.delivery_item_id) r ON r.delivery_item_id=di.id WHERE d.dated=? OR r.delivery_item_id IS NOT NULL GROUP BY d.id ORDER BY d.id DESC",[$date,$date]);
  $incoming=query("SELECT s.id,s.reference,s.truck,s.labour_bonus,COALESCE(SUM(i.qty),0) quantity,COUNT(i.id) bilties FROM shipments s LEFT JOIN items i ON i.shipment_id=s.id WHERE s.kind='incoming' AND s.dated=? GROUP BY s.id ORDER BY s.id DESC",[$date]);
  $advances=query("SELECT e.id,e.amount,e.dated,e.notes,e.actor_name,l.labour_name,u.full_name,u.username FROM labour_advances l JOIN operator_cash_entries e ON e.id=l.entry_id JOIN users u ON u.id=e.operator_id WHERE e.dated=? ORDER BY e.id DESC",[$date]);
- $loading=array_sum(array_column($deliveries,'loading'));$suzuki=array_sum(array_column($deliveries,'suzuki'));$bonus=array_sum(array_column($incoming,'labour_bonus'));$quantity=array_sum(array_column($incoming,'quantity'));$half=intdiv($suzuki+1,2);$shahG=$quantity*100;$advancesTotal=array_sum(array_column($advances,'amount'));$gross=$loading+$half+$bonus+$shahG;
- return ['dated'=>$date,'loading'=>$loading,'suzuki'=>$suzuki,'half_suzuki'=>$half,'labour_bonus'=>$bonus,'quantity'=>$quantity,'shah_g'=>$shahG,'gross'=>$gross,'advances_total'=>$advancesTotal,'total'=>$gross-$advancesTotal,'deliveries'=>$deliveries,'incoming'=>$incoming,'advances'=>$advances];
+ $booking=one('SELECT COALESCE(SUM(g.labour),0) amount,COUNT(DISTINCT d.id) trips FROM booking_dispatches d JOIN booking_goods g ON g.dispatch_id=d.id WHERE d.dated=? AND g.labour>0',[$date]);
+ $bookingLabour=(int)$booking['amount'];
+ $loading=array_sum(array_column($deliveries,'loading'));$suzuki=array_sum(array_column($deliveries,'suzuki'));$bonus=array_sum(array_column($incoming,'labour_bonus'));$quantity=array_sum(array_column($incoming,'quantity'));$half=intdiv($suzuki+1,2);$shahG=$quantity*100;$advancesTotal=array_sum(array_column($advances,'amount'));$gross=$loading+$half+$bonus+$shahG+$bookingLabour;
+ return ['dated'=>$date,'loading'=>$loading,'suzuki'=>$suzuki,'half_suzuki'=>$half,'booking_labour'=>$bookingLabour,'booking_trips'=>(int)$booking['trips'],'labour_bonus'=>$bonus,'quantity'=>$quantity,'shah_g'=>$shahG,'gross'=>$gross,'advances_total'=>$advancesTotal,'total'=>$gross-$advancesTotal,'deliveries'=>$deliveries,'incoming'=>$incoming,'advances'=>$advances];
 }
 function operator_cash_save_direct(string $kind,array $p,array $user): array {
  if($user['role']!=='operations')fail('Record this entry from the Munshi account.',403);

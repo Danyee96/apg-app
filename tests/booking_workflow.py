@@ -53,6 +53,12 @@ def check(base, database, password):
 
     original_receivable = booking_account_balance('1-BKG-001')
     original_advance = booking_account_balance('2-204-BKG')
+    def booking_reports():
+        labour = call('daily_labour_expense', dated=dated)
+        profit = call('financial_report', report='profit', to=dated, **{'from': dated})
+        return labour, profit['booking_settlements']
+
+    initial_labour, initial_profit = booking_reports()
     original = balance()
     payload = {'dated': dated, 'station_id': station, 'bilty': 'BK-HTTP-1', 'sender': 'Test sender',
                'receiver': 'Test receiver', 'qty': 5, 'detail': 'Boxes', 'expense': '100',
@@ -61,6 +67,7 @@ def check(base, database, password):
     booking = call('booking_goods_save', payload)
     assert call('booking_goods_save', payload)['replayed']
     assert balance() == original - 7500
+    assert booking_reports() == (initial_labour, initial_profit)
     cash_rows = call('ledger', account_id=cash, to=dated, **{'from': dated})['rows']
     movements = [row for row in cash_rows if f"BK-{booking['id']} · {payload['bilty']}" in row['memo']]
     assert sorted((row['kind'], row['debit'], row['credit']) for row in movements) == [
@@ -88,6 +95,12 @@ def check(base, database, password):
     saved = call('booking_dispatch_save', dispatch)
     assert call('booking_dispatch_save', dispatch)['replayed']
     call('booking_dispatch_save', {**dispatch, 'request_key': str(uuid.uuid4())}, expected=409)
+    labour, profit = booking_reports()
+    assert labour['booking_labour'] == initial_labour['booking_labour'] + 4000
+    assert labour['booking_trips'] == initial_labour['booking_trips'] + 1
+    assert labour['total'] == initial_labour['total'] + 4000
+    assert profit == {key: initial_profit[key] + amount for key, amount in
+                      {'commission': 15000, 'labour': 4000, 'godown': 6000}.items()}
     assert balance() == original + 5000
     assert not call('booking_pending', station_id=station, dated=dated)['rows']
     details = call('booking_dispatch_detail', id=saved['id'])
@@ -155,6 +168,18 @@ def check(base, database, password):
     assert any(row['kind']=='booking_receipt' and row['id']==pending_receipt['id'] for row in call('approvals')['rows'])
     approved_receipt = call('approve_munshi_submission', {'id':pending_receipt['id'],'amount':'150'}, expected=201)
     assert approved_receipt['outstanding']==10000 and balance()==funded_balance+15000
+    full = {**payload, 'bilty': 'BK-HTTP-FULL', 'advance': '1200',
+            'request_key': str(uuid.uuid4())}
+    call('booking_goods_save', {**full, 'advance': '1200.01'}, expected=422)
+    before_full = balance()
+    booked_full = call('booking_goods_save', full)
+    assert call('booking_goods_save', full)['replayed']
+    assert balance() == before_full + 110000
+    dispatch.update(items=[booked_full['id']], cash_received='0', request_key=str(uuid.uuid4()))
+    review = call('booking_review', dispatch)
+    assert review['totals']['driver_net'] == -85000
+    call('booking_dispatch_save', {**dispatch, 'review_version': review['version']})
+    assert balance() == before_full + 25000
     print('PASS: booking expense, advance, station filtering, commission, Cash Book, partial and unpaid dispatches, later receipts, and replay')
 
 

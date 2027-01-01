@@ -82,8 +82,20 @@ try{
  const bookingPending=await ops.evaluate(async()=>{const workspace=await api('booking_workspace');return api('booking_goods_save',{request_key:crypto.randomUUID(),dated:today(),station_id:workspace.stations.find(s=>s.status==='A').id,bilty:'BROWSER-APPROVAL-BK',sender:'Demo sender',receiver:'Demo receiver',detail:'Boxes',qty:'2',expense:'100',freight:'500',labour:'20',godown:'30',advance:'0',cash_account_id:workspace.cash_accounts[0].id});});
  assert.equal(bookingPending.pending,true);
  await ops.evaluate(()=>navigate('booking'));assert.equal(await ops.locator('.approval-table').count(),0);
- await page.reload();const bookingGroup=page.locator('[data-approval-group="bookings"]');await bookingGroup.getByText('BROWSER-APPROVAL-BK · Demo receiver',{exact:true}).waitFor();
- await bookingGroup.getByRole('button',{name:'More details',exact:true}).click();await page.locator('#munshi-approval-form [name="freight"]').fill('750');await page.locator('#munshi-approval-form [type=submit]').click();await page.waitForFunction(()=>!document.querySelector('#modal').open);const before=await page.evaluate(()=>api('booking_workspace',null,{search:'BROWSER-APPROVAL-BK'}));assert.equal(before.total,0);await approve('bookings');
+ await page.evaluate(id=>{dailyOperator=id;return navigate('daily-expense');},fixture.operator);
+ const bookingGroup=page.locator('#pending-bookings');
+ await bookingGroup.getByText('Bilty BROWSER-APPROVAL-BK · Demo receiver',{exact:true}).waitFor();
+ assert.match(await bookingGroup.innerText(),/Bilty kharcha[\s\S]*Rs 100/);
+ await bookingGroup.getByRole('button',{name:'Edit',exact:true}).click();
+ await page.locator('#munshi-approval-form [name="freight"]').fill('750');
+ await page.locator('#munshi-approval-form [type=submit]').click();
+ await page.waitForFunction(()=>!document.querySelector('#modal').open);
+ const before=await page.evaluate(()=>api('booking_workspace',null,{search:'BROWSER-APPROVAL-BK'}));
+ assert.equal(before.total,0);
+ await page.locator('[data-action="daily-clear"]').first().click();
+ assert.match(await page.locator('#daily-clear-form').innerText(),/Rs 100/);
+ await page.locator('#daily-clear-form [type=submit]').click();
+ await bookingGroup.waitFor({state:'detached'});
  const bookings=await page.evaluate(()=>api('booking_workspace',null,{search:'BROWSER-APPROVAL-BK'}));assert.equal(bookings.rows[0].freight,75000);
- assert.deepEqual(errors,[]);console.log('PASS: mobile Munshi submission, pending edits and cash receipt, edited expenses, legacy delivery review and ledger reconciliation');
+ assert.deepEqual(errors,[]);console.log('PASS: mobile Munshi payment, pending edits and atomic cash receipt, booking approvals and expenses, legacy delivery review and ledger reconciliation');
 }finally{await browser.close();}

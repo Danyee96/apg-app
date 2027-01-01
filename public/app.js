@@ -3816,7 +3816,7 @@ async function action(name, el) {
       break;
     case "discard-munshi-submission":
       if(!confirm(APG.t("Discard this pending entry?")))break;
-      await api("discard_munshi_submission",{id:Number(el.dataset.id)});await render();toast("Pending entry discarded.");
+      await api("discard_munshi_submission",{id:Number(el.dataset.id),version:el.dataset.version});await render();toast("Pending entry discarded.");
       break;
     case "review-pending-delivery":
       await reviewPendingDelivery(el.dataset.id);

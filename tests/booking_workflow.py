@@ -121,6 +121,9 @@ def check(base, database, password):
     assert [r['amount'] for r in details['receipts']] == [20000, 12500]
     assert booking_account_balance('1-BKG-001') == original_receivable
     assert booking_account_balance('2-204-BKG') == original_advance
+    # The fixture resets users, so historical pending collections may reuse the new operator ID.
+    with sqlite3.connect(database) as db:
+        db.execute("DELETE FROM cash_collection_submissions WHERE status='pending'")
     operator_password = 'Test-booking-password-0987'
     operator = call('save_user', {'username': 'booking-munshi', 'full_name': 'Booking Munshi',
                                   'role': 'operations', 'permissions': ['booking.view', 'booking.create'],
@@ -129,13 +132,38 @@ def check(base, database, password):
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     token = call('session')['csrf']
     call('login', {'username': 'booking-munshi', 'password': operator_password})
+    discarded = call('booking_goods_save', {**payload, 'bilty': 'BK-DISCARD',
+                                             'request_key': str(uuid.uuid4())})
     pending = call('booking_goods_save', {**payload, 'bilty': 'BK-HTTP-2', 'advance': '800',
                                           'request_key': str(uuid.uuid4())})
     assert pending['pending']
     operator_opener, operator_token = opener, token
     opener, token = admin_opener, admin_token
-    assert any(row['id']==pending['id'] and row['kind']=='booking_goods' for row in call('approvals')['rows'])
-    prepaid = call('approve_munshi_submission', {'id':pending['id']}, expected=201)
+    def preview():
+        return call('munshi_settlement_preview', operator_id=operator)
+
+    def settle():
+        request = {'operator_id': operator, 'version': preview()['version'],
+                   'request_key': str(uuid.uuid4())}
+        result = call('receive_munshi_cash', request, expected=201)
+        assert call('receive_munshi_cash', request, expected=201)['replayed']
+        return result
+
+    assert not any(row['kind'].startswith('booking_') for row in call('approvals')['rows'])
+    call('approve_munshi_submission', {'id': pending['id']}, expected=409)
+    copy = call('munshi_submission', id=discarded['id'])
+    call('discard_munshi_submission', {'id': copy['id'], 'version': copy['version']})
+    entry = call('munshi_submission', id=pending['id'])
+    call('update_munshi_submission', {'id': entry['id'], 'version': entry['version'], 'detail': 'Edited boxes'})
+    pending_row = preview()['rows'][0]
+    assert pending_row['balance'] == 70000
+    assert len(pending_row['bookings']) == 1 and pending_row['bookings'][0]['paid'] == 10000
+    assert balance() == original + 25000
+    assert settle()['received'] == 70000
+    assert not preview()['rows']
+    prepaid = call('booking_workspace', search='BK-HTTP-2')['rows'][0]
+    assert prepaid['detail'] == 'Edited boxes'
+    assert not call('booking_workspace', search='BK-DISCARD')['rows']
     opener, token = operator_opener, operator_token
     with sqlite3.connect(database) as db:
         expense_entry = db.execute(
@@ -148,7 +176,8 @@ def check(base, database, password):
     pending_dispatch=call('booking_dispatch_save', {**dispatch, 'review_version': review['version']})
     assert pending_dispatch['pending']
     opener, token = admin_opener, admin_token
-    call('approve_munshi_submission', {'id':pending_dispatch['id']}, expected=201)
+    assert preview()['rows'][0]['balance'] == -45000
+    assert settle()['payable'] == 45000
     assert balance() == original + 50000
     assert not call('daily_expense_entry', id=expense_entry)['entry']['can_edit']
     call('edit_daily_expense', {'id': expense_entry, 'request_key': str(uuid.uuid4())}, expected=409)
@@ -165,9 +194,11 @@ def check(base, database, password):
     assert pending_receipt['pending']
     opener, token = admin_opener, admin_token
     assert balance() == funded_balance
-    assert any(row['kind']=='booking_receipt' and row['id']==pending_receipt['id'] for row in call('approvals')['rows'])
-    approved_receipt = call('approve_munshi_submission', {'id':pending_receipt['id'],'amount':'150'}, expected=201)
-    assert approved_receipt['outstanding']==10000 and balance()==funded_balance+15000
+    entry = call('munshi_submission', id=pending_receipt['id'])
+    call('update_munshi_submission', {'id': entry['id'], 'version': entry['version'], 'amount': '150'})
+    assert settle()['received'] == 15000
+    assert call('booking_dispatch_detail', id=saved_unpaid['id'])['header']['outstanding'] == 10000
+    assert balance() == funded_balance + 15000
     full = {**payload, 'bilty': 'BK-HTTP-FULL', 'advance': '1200',
             'request_key': str(uuid.uuid4())}
     call('booking_goods_save', {**full, 'advance': '1200.01'}, expected=422)

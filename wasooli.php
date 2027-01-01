@@ -364,6 +364,9 @@ function munshi_submit(string $kind,array $p,array $user,bool $insideTransaction
   return ['id'=>$id,'pending'=>true,'amount'=>$amount];
  };return $insideTransaction?$save():transaction($save);
 }
+function munshi_booking_settlement_kinds(): array {
+ return ['booking_goods','booking_dispatch','booking_receipt'];
+}
 function munshi_approval_rows(array $user,string $kind=''): array {
  $args=[];$where="s.status='pending'";
  if($user['role']!=='super_admin'){$where.=' AND s.submitted_by=?';$args[]=$user['id'];}
@@ -389,7 +392,7 @@ function munshi_approval_rows(array $user,string $kind=''): array {
 function munshi_approval_routes(string $action,string $method,array $p,array $user): void {
  if($action==='munshi_pending'&&$method==='GET')response(['rows'=>munshi_approval_rows($user,(string)($_GET['kind']??''))]);
  if($action==='approvals'&&$method==='GET'){
-  $rows=array_values(array_filter(munshi_approval_rows($user),fn($row)=>!in_array($row['kind'],['expense','cash','wasooli'],true)));
+  $rows=array_values(array_filter(munshi_approval_rows($user),fn($row)=>!in_array($row['kind'],['expense','cash','wasooli',...munshi_booking_settlement_kinds()],true)));
   foreach(['incoming'=>'incoming_submissions','delivery'=>'delivery_submissions','delivery_cash'=>'cash_collection_submissions'] as $kind=>$table){
    foreach(query("SELECT * FROM $table WHERE status='pending'") as $row){
     $payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
@@ -438,7 +441,9 @@ function munshi_approval_routes(string $action,string $method,array $p,array $us
  if($action==='discard_munshi_submission'&&$method==='POST'){
   transaction(function()use($p,$user){
    $id=(int)($p['id']??0);
-   if(!one("SELECT id FROM munshi_submissions WHERE id=? AND status='pending'",[$id]))throw new RuntimeException('Submission is no longer pending.',409);
+   $row=one("SELECT * FROM munshi_submissions WHERE id=? AND status='pending'",[$id]);
+   if(!$row)throw new RuntimeException('Submission is no longer pending.',409);
+   if(isset($p['version'])&&!hash_equals(munshi_submission_version($row),(string)$p['version']))throw new RuntimeException('Submission changed. Review the updated entry.',409);
    run("UPDATE munshi_submissions SET status='discarded',approved_by=?,approved_at=CURRENT_TIMESTAMP WHERE id=?",[$user['id'],$id]);audit('discarded','munshi_submission',$id);
   });response(['ok'=>true]);
  }
@@ -514,7 +519,8 @@ function munshi_approve(array $p,array $user,bool $insideTransaction=false): arr
  $save=function()use($p,$user,$insideTransaction){
    $id=(int)($p['id']??0);$row=one('SELECT * FROM munshi_submissions WHERE id=?',[$id]);
    if(!$row)throw new RuntimeException('Submission not found.',404);
-   if($row['kind']==='wasooli'&&!$insideTransaction)throw new RuntimeException('Receive cash in Munshi expense to post Wasooli.',409);
+   // Custody entries are posted by the versioned Receive cash transaction.
+   if(!$insideTransaction&&in_array($row['kind'],['wasooli',...munshi_booking_settlement_kinds()],true))throw new RuntimeException('Receive cash in Munshi expense to post this entry.',409);
    if($row['status']==='approved'){
     if((int)$row['approved_by']===(int)$user['id']&&hash_equals($row['approved_payload'],json_encode($p,JSON_THROW_ON_ERROR)))return [...json_decode($row['result_json'],true),'replayed'=>true];
     throw new RuntimeException('Submission has already been approved.',409);
@@ -539,10 +545,10 @@ function munshi_settlement_preview(int $operator=0): array {
   $id=(int)$owner['id'];if($operator&&$operator!==$id)continue;
   $period=operator_cash_open($id);$totals=operator_cash_totals($period);
   $pending=query("SELECT id,kind,payload,amount,status FROM munshi_submissions WHERE submitted_by=? AND status='pending' ORDER BY id",[$id]);
-  $settlementRows=array_values(array_filter($pending,fn($r)=>in_array($r['kind'],['expense','cash','wasooli'],true)));
+  $settlementRows=array_values(array_filter($pending,fn($r)=>in_array($r['kind'],['expense','cash','wasooli',...munshi_booking_settlement_kinds()],true)));
   if(!$totals['count']&&!$settlementRows)continue;
   $balance=(int)$totals['balance'];
-  $collections=[];
+  $collections=[];$bookings=[];
   foreach($settlementRows as $row){
    $payload=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
    if($row['kind']==='wasooli'){
@@ -552,11 +558,21 @@ function munshi_settlement_preview(int $operator=0): array {
      'amount'=>(int)$row['amount'],'account'=>$payload['cash_account_id'],'version'=>munshi_submission_version($row),'duplicate_of'=>$duplicate['id']??null];
     if($duplicate)continue;
    }
-   if(str_starts_with($payload['cash_account_id']??'','1-101-'))$balance+=($row['kind']==='expense'?-1:1)*(int)$row['amount'];
-
+   $movement=($row['kind']==='expense'?-1:1)*(int)$row['amount'];
+   if(in_array($row['kind'],munshi_booking_settlement_kinds(),true)){
+    [$title,$received,$paid]=match($row['kind']){
+     'booking_goods'=>['Bilty '.$payload['bilty'].' · '.$payload['receiver'],money($payload,'advance'),money($payload,'expense')],
+     'booking_dispatch'=>['Vehicle '.$payload['truck'].' · '.$payload['driver'],money($payload,'cash_received'),(int)$row['amount']-money($payload,'cash_received')],
+     'booking_receipt'=>['Driver payment · BD-'.$payload['id'],(int)$row['amount'],0]
+    };
+    $movement=$received-$paid;
+    $bookings[]=['id'=>$row['id'],'kind'=>$row['kind'],'title'=>$title,'dated'=>$payload['dated'],
+     'account'=>$payload['cash_account_id'],'received'=>$received,'paid'=>$paid,'version'=>munshi_submission_version($row)];
+   }
+   if(str_starts_with($payload['cash_account_id']??'','1-101-'))$balance+=$movement;
   }
   $blockers=count($pending)-count($settlementRows)+(int)one("SELECT COUNT(*) n FROM cash_collection_submissions WHERE submitted_by=? AND status='pending'",[$id])['n'];
-  $rows[]=['operator_id'=>$id,'name'=>$owner['full_name']?:$owner['username'],'balance'=>$balance,'wasooli'=>$collections,'pending_count'=>count($settlementRows),'pending_ids'=>array_column($settlementRows,'id'),'blocked'=>$blockers,'version'=>shipment_version([$period,$totals,$pending,$blockers])];
+  $rows[]=['operator_id'=>$id,'name'=>$owner['full_name']?:$owner['username'],'balance'=>$balance,'wasooli'=>$collections,'bookings'=>$bookings,'pending_count'=>count($settlementRows),'pending_ids'=>array_column($settlementRows,'id'),'blocked'=>$blockers,'version'=>shipment_version([$period,$totals,$pending,$blockers])];
  }
  return ['rows'=>$rows,'version'=>shipment_version($rows),'received'=>array_sum(array_map(fn($r)=>max(0,$r['balance']),$rows)),'payable'=>array_sum(array_map(fn($r)=>max(0,-$r['balance']),$rows))];
 }
@@ -571,7 +587,7 @@ function munshi_receive_group(array $p,array $user): array {
   $preview=munshi_settlement_preview((int)($p['operator_id']??0));
   if(!hash_equals($preview['version'],(string)($p['version']??'')))throw new RuntimeException('Munshi balances changed. Review the updated amount before receiving cash.',409);
   if(!$preview['rows'])throw new InvalidArgumentException('There are no Munshi balances to settle.');
-  foreach($preview['rows'] as $row)if($row['blocked'])throw new RuntimeException('Resolve pending booking or delivery cash entries for '.$row['name'].' before receiving cash.',409);
+  foreach($preview['rows'] as $row)if($row['blocked'])throw new RuntimeException('Resolve pending delivery cash entries for '.$row['name'].' before receiving cash.',409);
   foreach($preview['rows'] as $row){
    foreach($row['wasooli'] as $entry)if($entry['duplicate_of'])throw new RuntimeException('Resolve duplicate Wasooli entries in Munshi expense before receiving cash.',409);
    foreach($row['pending_ids'] as $id){
@@ -579,10 +595,10 @@ function munshi_receive_group(array $p,array $user): array {
     catch(RuntimeException|InvalidArgumentException $error){
      if($error instanceof PDOException)throw $error;
      foreach($row['wasooli'] as $entry)if($entry['id']===$id)throw new RuntimeException($entry['title'].' · Wasooli #'.$id.': '.$error->getMessage(),$error->getCode()?:409,$error);
+     foreach($row['bookings'] as $entry)if($entry['id']===$id)throw new RuntimeException($entry['title'].': '.$error->getMessage(),$error->getCode()?:409,$error);
      throw $error;
     }
    }
-
    $period=operator_cash_open($row['operator_id']);$totals=operator_cash_totals($period);
    if((int)$totals['balance']!==$row['balance'])throw new RuntimeException('The settlement amount changed. Review the balance again.',409);
    if($period&&$totals['count'])operator_cash_clear(['request_key'=>'group-'.hash('sha256',$key.'-'.$row['operator_id']),'period_id'=>$period['id'],'version'=>operator_cash_version($period),'notes'=>text($p,'notes',1000)],$user,true);
